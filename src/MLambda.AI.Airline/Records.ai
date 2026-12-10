@@ -1,0 +1,166 @@
+-- Records -- what happened to a booking, and what each policy SAYS: data/bookings.json and data/policies.json, carried
+-- inside the package (MLambda.AI.Airline.Shelf).
+--
+-- THE SYSTEM OF RECORD. Whether a trip was flown, what fare it was and whether the airline cancelled it reach Policy.hs
+-- only from here. The model may read a booking in a prompt, and may repeat it, but it never supplies one.
+--
+-- WORDS, NOT RULES. Which policy applies to a booking, and whether it obliges or forbids, is Policy.hs; a policy's
+-- wording is the sentence a customer reads beside a norm, and the text a prompt quotes.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Data.Char as C
+import System.Json
+import qualified MLambda.AI.Airline.Shelf as Shelf
+
+-- ── a booking ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- Its reference, route and kind of fare, whether it was flown, and whether the airline cancelled it.
+data Booking = Booking String String String Bool Bool
+
+referenceOf :: Booking -> String
+referenceOf b = case b of
+  Booking r _ _ _ _ -> r
+
+routeOf :: Booking -> String
+routeOf b = case b of
+  Booking _ r _ _ _ -> r
+
+fareOf :: Booking -> String
+fareOf b = case b of
+  Booking _ _ f _ _ -> f
+
+travelledOf :: Booking -> Bool
+travelledOf b = case b of
+  Booking _ _ _ t _ -> t
+
+cancelledOf :: Booking -> Bool
+cancelledOf b = case b of
+  Booking _ _ _ _ c -> c
+
+-- The bookings this airline issued.
+data Bookings = Bookings [Booking]
+
+-- WHERE A BOOKING IS LOOKED UP, as a role.
+trait BookingRecords r where
+  -- The first word in the message that is a reference this airline issued.
+  findIn :: r -> String -> Maybe Booking
+
+-- A LOOKUP, NOT A READING. Six letters or digits that match a record, found by the host. Asking the model for the
+-- reference would let a message talk its way into somebody else's booking; a lookup cannot be talked to.
+instance BookingRecords Bookings where
+  findIn records message = case records of
+    Bookings all -> firstJust (L.map (\w -> L.find (\b -> S.eqIgnoreCase (referenceOf b) w) all) (L.filter (\w -> S.length w == 6) (tokensOf message)))
+
+firstJust :: [Maybe a] -> Maybe a
+firstJust found = case found of
+  [] -> Nothing
+  Just a : _ -> Just a
+  Nothing : rest -> firstJust rest
+
+-- The runs of letters and digits in a text, in order.
+tokensOf :: String -> [String]
+tokensOf text = L.filter (\w -> not (S.isEmpty w)) (S.splitOnChar 32 (S.mapBytes (\c -> blankUnlessWord c) text))
+
+blankUnlessWord :: Int -> Int
+blankUnlessWord c = case C.isAlpha c || C.isDigit c of
+  True -> c
+  False -> 32
+
+-- ── a policy's wording ──────────────────────────────────────────────────────────────────────────────────────
+
+-- Its id, title and text.
+data PolicyText = PolicyText String String String
+
+policyIdOf :: PolicyText -> String
+policyIdOf p = case p of
+  PolicyText i _ _ -> i
+
+policyTitleOf :: PolicyText -> String
+policyTitleOf p = case p of
+  PolicyText _ t _ -> t
+
+policyTextOf :: PolicyText -> String
+policyTextOf p = case p of
+  PolicyText _ _ t -> t
+
+-- Where the wording comes from (that it is modelled rather than quoted), and every policy.
+data Wording = Wording String [PolicyText]
+
+sourceOf :: Wording -> String
+sourceOf w = case w of
+  Wording s _ -> s
+
+policiesOf :: Wording -> [PolicyText]
+policiesOf w = case w of
+  Wording _ ps -> ps
+
+-- A policy's wording by id; one the book has no wording for has an empty title and text, which a scene catches.
+wordingFor :: Wording -> String -> PolicyText
+wordingFor w id' = case L.find (\p -> strEq (policyIdOf p) id') (policiesOf w) of
+  Just p -> p
+  Nothing -> PolicyText id' "" ""
+
+-- ── as shipped ──────────────────────────────────────────────────────────────────────────────────────────────
+
+shippedWording :: Wording
+shippedWording = case shelfJson "policies.json" of
+  Just root -> Wording (textField "source" root) (L.map policyFrom (listField "policies" root))
+  Nothing -> Wording "" []
+
+shippedBookings :: Bookings
+shippedBookings = case shelfJson "bookings.json" of
+  Just root -> Bookings (L.map bookingFrom (listField "bookings" root))
+  Nothing -> Bookings []
+
+-- A shipped booking by its reference.
+shippedBooking :: String -> Maybe Booking
+shippedBooking reference = findIn shippedBookings reference
+
+policyFrom :: Json -> PolicyText
+policyFrom j = PolicyText (textField "id" j) (textField "title" j) (textField "text" j)
+
+bookingFrom :: Json -> Booking
+bookingFrom j = Booking (textField "reference" j) (textField "route" j) (textField "fare" j) (boolField "travelled" j) (boolField "cancelledByAirline" j)
+
+shelfJson :: String -> Maybe Json
+shelfJson file = case L.find (\t -> strEq (fstOf t) file) Shelf.shelf of
+  Just t -> case parse (sndOf t) of
+    Right j -> Just j
+    Left _ -> Nothing
+  Nothing -> Nothing
+
+-- ── reading JSON ────────────────────────────────────────────────────────────────────────────────────────────
+
+-- A member of an object, or null.
+fieldOf :: String -> Json -> Json
+fieldOf name j = case j of
+  JObject members -> case L.find (\m -> strEq (fstOf m) name) members of
+    Just m -> sndOf m
+    Nothing -> JNull
+  _ -> JNull
+
+-- A string member, trimmed; anything else is empty.
+textField :: String -> Json -> String
+textField name j = case fieldOf name j of
+  JString s -> S.trim s
+  _ -> ""
+
+boolField :: String -> Json -> Bool
+boolField name j = case fieldOf name j of
+  JBool b -> b
+  _ -> False
+
+listField :: String -> Json -> [Json]
+listField name j = case fieldOf name j of
+  JArray items -> items
+  _ -> []
+
+fstOf :: (a, b) -> a
+fstOf p = case p of
+  (a, _) -> a
+
+sndOf :: (a, b) -> b
+sndOf p = case p of
+  (_, b) -> b

@@ -29,6 +29,22 @@ theory Adjudicator (Agent, Case)
   def verdict_negotiate(purchase: Case) :- haggled(purchase) ∧ ¬ walked(purchase)
   def verdict_buy      (purchase: Case) :- voted(purchase) ∧ ¬ walked(purchase) ∧ ¬ haggled(purchase)
 
+  -- WHAT EACH AGENT INTENDS, AS THE PANEL HEARS IT. The host records the plan an agent intends (`says`), and the
+  -- plan's name is what makes it a walk, a haggle or a purchase: the host never translates one into the other.
+  def says(who: Agent, purchase: Case, plan: String)
+
+  law said_walk      = ∀ a p, says(a, p, "Walk")      ⇒ walks(a, p)
+  law said_negotiate = ∀ a p, says(a, p, "Negotiate") ⇒ haggles(a, p)
+  law said_buy       = ∀ a p, says(a, p, "Buy")       ⇒ buys(a, p)
+
+  -- THE RULING, ONE ANSWER: at most one verdict holds of a purchase (the three are exclusive by construction), and
+  -- it is read under the plan's own name.
+  law ruled_walk      = ∀ p, verdict_walk(p)      ⇒ ruling(p, "Walk")
+  law ruled_negotiate = ∀ p, verdict_negotiate(p) ⇒ ruling(p, "Negotiate")
+  law ruled_buy       = ∀ p, verdict_buy(p)       ⇒ ruling(p, "Buy")
+
+  query rulings(purchase: Case, how?: String) :- ruling(purchase, how)
+
   query walk_verdicts(purchase?: Case)      :- verdict_walk(purchase)
   query negotiate_verdicts(purchase?: Case) :- verdict_negotiate(purchase)
   query buy_verdicts(purchase?: Case)       :- verdict_buy(purchase)

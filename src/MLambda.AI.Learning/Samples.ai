@@ -1,0 +1,316 @@
+-- Samples -- the three Learning samples, each a type and its instance of Sample. IF A LINE HERE LOOKS LIKE MATHEMATICS,
+-- IT IS IN THE WRONG FILE: the learners are formulas/Bandit.hb, QTable.hb and Sarsa.hb, the cliff is formulas/World.hb
+-- (all written as Aleph by the Hilbert compiler, the learners computed by Hilbert.Tensor), and the algebra they rely on
+-- is rules/Identities.hp, judged by the prover as the sample runs. What IS here is the host's work: stepping episodes,
+-- drawing an action from the distribution a learner hands back, and printing.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Data.Random as R
+import qualified Math.Float as F
+import Data.Float.RoundTrip
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.Learning.Formulas.Bandit as B
+import qualified MLambda.AI.Learning.Formulas.QTable as Q
+import qualified MLambda.AI.Learning.Formulas.Sarsa as Sa
+import qualified MLambda.AI.Learning.Formulas.World as W
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Learning.Texts as Texts
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+data BanditSample = BanditSample
+data CliffSample = CliffSample
+data IdentitiesSample = IdentitiesSample
+
+-- The `.hp` and `.hs` texts this package carries, which the prover reads as a sample runs.
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+-- ── numbers as the generated code takes them ────────────────────────────────────────────────────────────────
+
+-- A rank-0 tensor: a rate, a discount, an ε, a shape.
+number :: Float -> T.Tensor
+number v = T.scalarTensor v
+
+-- A batch of one: a state, an action, a reward.
+one :: Float -> T.Tensor
+one v = T.tensorOf [1] [v]
+
+-- ── the world ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- One step: where you land, what it cost, and whether the episode is over.
+data Step = Step Int Float Bool
+
+-- A world a learner walks: its size, where it starts and ends, and one step from a state by an action.
+trait Walks w where
+  statesOf :: w -> Int
+  actionsOf :: w -> Int
+  startOf :: w -> Int
+  goalOf :: w -> Int
+  stepFrom :: w -> Int -> Int -> Step
+
+-- The cliff of formulas/World.hb: three rows by seven, four actions, S at 14 and G at 20.
+data Cliff = Cliff
+
+instance Walks Cliff where
+  statesOf w = 21
+  actionsOf w = 4
+  startOf w = 14
+  goalOf w = 20
+  stepFrom w state action =
+    let s = F.intToFloat state in
+    let a = F.intToFloat action in
+    Step (F.floatToInt (W.nextOf s a)) (W.rewardOf s a) (W.doneOf s a == 1.0)
+
+-- The row a state is on (0 is the far row, 2 the cliff's).
+rowAt :: Int -> Int
+rowAt state = F.floatToInt (W.rowOf (F.intToFloat state))
+
+-- ── drawing ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- An action drawn from chances, and the seed after it: a roll in [0, 1), following the first action whose running sum of
+-- chances passes it (the last one if rounding leaves the sum short).
+drawn :: [Float] -> R.Seed -> (Int, R.Seed)
+drawn chances seed = case R.nextRange 0 999999 seed of
+  (n, next) -> (firstPast (F.fdiv (F.intToFloat n) 1000000.0) 0.0 0 chances, next)
+
+firstPast :: Float -> Float -> Int -> [Float] -> Int
+firstPast roll running index chances = case chances of
+  [] -> index - 1
+  [c] -> index
+  c : rest -> case roll < running + c of
+    True -> index
+    False -> firstPast roll (running + c) (index + 1) rest
+
+-- ── the learners, over a world ──────────────────────────────────────────────────────────────────────────────
+
+-- How each learner is stepped: an episode (its table after it, the seed, the reward it collected), how it chooses, and
+-- its table. Q-learning updates toward the best next action; Sarsa draws the next action first and updates toward it.
+trait Episodic l where
+  episode :: Walks w => w -> l -> R.Seed -> Episode l
+  chances :: l -> Int -> [Float]
+  planOf :: l -> T.Tensor
+  tableOf :: l -> T.Tensor
+
+-- An episode's outcome: the learner after it, the seed after its draws, and the reward it collected.
+data Episode l = Episode l R.Seed Float
+
+-- The learners' settings: ε 0.1, rate 0.5, no discount (γ 1), at most 60 steps an episode.
+epsilon :: Float
+epsilon = 0.1
+
+rate :: Float
+rate = 0.5
+
+stepLimit :: Int
+stepLimit = 60
+
+data OffPolicy = OffPolicy Q.QTable
+data OnPolicy = OnPolicy Sa.Sarsa
+
+instance Episodic OffPolicy where
+  episode w learner seed = offSteps w stepLimit (startOf w) 0.0 learner seed
+  chances learner state = case learner of
+    OffPolicy q -> T.valuesOf (Q.qTableAct q (one (F.intToFloat state)) (number epsilon))
+  planOf learner = case learner of
+    OffPolicy q -> Q.qTablePlan q
+  tableOf learner = case learner of
+    OffPolicy q -> Q.qTableWeightQ q
+
+offSteps :: Walks w => w -> Int -> Int -> Float -> OffPolicy -> R.Seed -> Episode OffPolicy
+offSteps w left state total learner seed = case left of
+  0 -> Episode learner seed total
+  _ -> case drawn (chances learner state) seed of
+    (action, next) -> case stepFrom w state action of
+      Step landed reward done ->
+        let trained = offTrained learner state action reward landed done in
+        case done of
+          True -> Episode trained next (total + reward)
+          False -> offSteps w (left - 1) landed (total + reward) trained next
+
+offTrained :: OffPolicy -> Int -> Int -> Float -> Int -> Bool -> OffPolicy
+offTrained learner state action reward landed done = case learner of
+  OffPolicy q -> OffPolicy (Q.qTableTrain q (one (F.intToFloat state)) (one (F.intToFloat action)) (one reward) (one (F.intToFloat landed)) (one (flag done)) (number rate) (number 1.0))
+
+instance Episodic OnPolicy where
+  episode w learner seed = case drawn (chances learner (startOf w)) seed of
+    (action, next) -> onSteps w stepLimit (startOf w) action 0.0 learner next
+  chances learner state = case learner of
+    OnPolicy q -> T.valuesOf (Sa.sarsaAct q (one (F.intToFloat state)) (number epsilon))
+  planOf learner = case learner of
+    OnPolicy q -> Sa.sarsaPlan q
+  tableOf learner = case learner of
+    OnPolicy q -> Sa.sarsaWeightQ q
+
+onSteps :: Walks w => w -> Int -> Int -> Int -> Float -> OnPolicy -> R.Seed -> Episode OnPolicy
+onSteps w left state action total learner seed = case left of
+  0 -> Episode learner seed total
+  _ -> case stepFrom w state action of
+    Step landed reward done -> case drawn (chances learner landed) seed of
+      (following, next) ->
+        let trained = onTrained learner state action reward landed following done in
+        case done of
+          True -> Episode trained next (total + reward)
+          False -> onSteps w (left - 1) landed following (total + reward) trained next
+
+onTrained :: OnPolicy -> Int -> Int -> Float -> Int -> Int -> Bool -> OnPolicy
+onTrained learner state action reward landed following done = case learner of
+  OnPolicy q -> OnPolicy (Sa.sarsaTrain q (one (F.intToFloat state)) (one (F.intToFloat action)) (one reward) (one (F.intToFloat landed)) (one (F.intToFloat following)) (one (flag done)) (number rate) (number 1.0))
+
+flag :: Bool -> Float
+flag b = case b of
+  True -> 1.0
+  False -> 0.0
+
+-- A fresh learner of each kind, over a world's states and actions.
+freshOff :: Walks w => w -> OffPolicy
+freshOff w = OffPolicy (Q.qTableNew (number (F.intToFloat (statesOf w))) (number (F.intToFloat (actionsOf w))))
+
+freshOn :: Walks w => w -> OnPolicy
+freshOn w = OnPolicy (Sa.sarsaNew (number (F.intToFloat (statesOf w))) (number (F.intToFloat (actionsOf w))))
+
+-- A learner after n episodes from a seed, and the reward of each episode in order.
+trained :: (Walks w, Episodic l) => w -> Int -> Int -> l -> (l, [Float])
+trained w episodes seed learner = trainedFrom w episodes learner (R.mkSeed seed) []
+
+trainedFrom :: (Walks w, Episodic l) => w -> Int -> l -> R.Seed -> [Float] -> (l, [Float])
+trainedFrom w left learner seed returns = case left of
+  0 -> (learner, L.reverse returns)
+  _ -> trainedAfter w (left - 1) returns (episode w learner seed)
+
+trainedAfter :: (Walks w, Episodic l) => w -> Int -> [Float] -> Episode l -> (l, [Float])
+trainedAfter w left returns walked = case walked of
+  Episode next after total -> trainedFrom w left next after (total : returns)
+
+-- THE GREEDY PATH from the start: at each state the first action the learner's plan (its greedy mask, Hilbert's
+-- `greedyOf`) gives a share, until the goal or the limit. The argmax is the plan's, not a comparison written here.
+greedyPath :: (Walks w, Episodic l) => w -> l -> Int -> [Int]
+greedyPath w learner limit = L.reverse (walked w (T.valuesOf (planOf learner)) limit (startOf w) [startOf w])
+
+walked :: Walks w => w -> [Float] -> Int -> Int -> [Int] -> [Int]
+walked w plan left state path = case left == 0 || state == goalOf w of
+  True -> path
+  False -> case stepFrom w state (planned (L.take (actionsOf w) (L.drop (state * actionsOf w) plan)) 0) of
+    Step landed reward done -> walked w plan (left - 1) landed (landed : path)
+
+planned :: [Float] -> Int -> Int
+planned shares index = case shares of
+  [] -> 0
+  s : rest -> case s > 0.0 of
+    True -> index
+    False -> planned rest (index + 1)
+
+-- ── as text ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+fixed :: Int -> Float -> String
+fixed places v = padded 6 (showFixed places v)
+
+padded :: Int -> String -> String
+padded width text = case S.length text >= width of
+  True -> text
+  False -> padded width (strcat " " text)
+
+padRight :: Int -> String -> String
+padRight width text = case S.length text >= width of
+  True -> text
+  False -> padRight width (strcat text " ")
+
+-- ── Bandit: explore versus exploit, with the machinery taken away ───────────────────────────────────────────
+
+-- Arm a pulled n times, each paying its fixed amount.
+pulled :: Int -> Int -> B.Bandit -> B.Bandit
+pulled arm times bandit = B.banditTrain bandit (T.tensorOf [times] (L.replicate times (F.intToFloat arm))) (T.tensorOf [times] (L.replicate times (payout arm)))
+
+-- Three arms that pay the same every time: 0.1, 0.5 and 0.9.
+payout :: Int -> Float
+payout arm = case arm of
+  0 -> 0.1
+  1 -> 0.5
+  _ -> 0.9
+
+bandit :: Float -> B.Bandit
+bandit start = B.banditNew (number 3.0) (number start)
+
+banditLine :: String -> B.Bandit -> String
+banditLine moment b =
+  let means = T.valuesOf (B.banditMeans b) in
+  let chosen = T.valuesOf (B.banditChoose b (number 0.3)) in
+  S.concatStr [ "  ", padRight 26 moment, " believed", S.concatStr (L.map (\v -> strcat " " (fixed 2 v)) means)
+              , "    chance at ε=0.3 ", S.concatStr (L.map (\v -> strcat " " (showFixed 3 v)) chosen) ]
+
+instance Sample BanditSample where
+  sampleName s = "bandit"
+  summary s = "explore versus exploit, with the machinery taken away"
+  shown s =
+    let fresh = bandit 10.0 in
+    let first = pulled 0 5 fresh in
+    let second = pulled 1 5 first in
+    let third = pulled 2 5 second in
+    [ "Three arms that pay 0.1, 0.5 and 0.9. Every arm starts believed to be worth 10,"
+    , "which is more than any of them pays — so every untried arm looks best until tried.", ""
+    , banditLine "nothing tried yet" fresh
+    , banditLine "after five pulls of arm 0" first
+    , banditLine "after five pulls of arm 1" second
+    , banditLine "after five pulls of arm 2" third, ""
+    , "Nothing tried: the three tie, and a tie SPLITS rather than being broken arbitrarily."
+    , "At the end, the best arm is chosen with 0.800 — not 0.700. ε-greedy explores with"
+    , "chance 0.3, and exploring picks uniformly, which includes the best arm: 1 − ε + ε/A." ]
+
+-- ── Cliff: Q-learning and Sarsa on the same cliff, one line apart ───────────────────────────────────────────
+
+-- One row of the cliff drawn with a path: S, G, C for the cliff, * on the path, . elsewhere.
+drawnRow :: Int -> [Int] -> String
+drawnRow row path = S.join " " (L.map (\column -> cellAt (row * 7 + column) row path) (L.rangeFromTo 0 6))
+
+cellAt :: Int -> Int -> [Int] -> String
+cellAt state row path = case (state == 14, state == 20, row == 2, L.any (\p -> p == state) path) of
+  (True, _, _, _) -> "S"
+  (_, True, _, _) -> "G"
+  (_, _, True, _) -> "C"
+  (_, _, _, True) -> "*"
+  _ -> "."
+
+instance Sample CliffSample where
+  sampleName s = "cliff"
+  summary s = "Q-learning and Sarsa on the same cliff, one line apart"
+  shown s =
+    let offPath = greedyPath Cliff (fst' (trained Cliff 120 1 (freshOff Cliff))) stepLimit in
+    let onPath = greedyPath Cliff (fst' (trained Cliff 120 1 (freshOn Cliff))) stepLimit in
+    [ "Q-learning and Sarsa, 120 episodes each on the same cliff, ε 0.1, rate 0.5, seed 1.", ""
+    , "  Q-learning                      Sarsa"
+    , S.concatStr ["  ", drawnRow 0 offPath, "                   ", drawnRow 0 onPath]
+    , S.concatStr ["  ", drawnRow 1 offPath, "                   ", drawnRow 1 onPath]
+    , S.concatStr ["  ", drawnRow 2 offPath, "                   ", drawnRow 2 onPath], ""
+    , "Q-learning walks the row beside the cliff: the shortest path, and the value of a"
+    , "greedy policy it is not actually following. Sarsa learned the value of what it DOES,"
+    , "exploration included — an occasional slip off that row costs 100 — so it goes round.", ""
+    , "One line of source separates them: qTarget takes the best next action, sarsaTarget"
+    , "the one actually taken." ]
+
+fst' :: (a, b) -> a
+fst' p = case p of
+  (a, b) -> a
+
+snd' :: (a, b) -> b
+snd' p = case p of
+  (a, b) -> b
+
+-- ── Identities: the algebra those learners rely on, proved while you watch ──────────────────────────────────
+
+instance Sample IdentitiesSample where
+  sampleName s = "identities"
+  summary s = "the algebra those learners rely on, proved while you watch"
+  shown s = L.concat
+    [ [ "The algebra the learners rely on, each theorem proved by the kernel NOW rather than"
+      , "read back from the build — with `axioms []`, so nothing below is assumed.", "" ]
+    , L.map (\j -> S.concatStr ["  ", padRight 8 (judgedStatus j), " ", judgedName j]) (theorems shelf "Identities")
+    , [ ""
+      , "Not here, on purpose: value iteration's convergence (a limit), Robbins–Monro, the"
+      , "geometric sum at every n, and a step never overshooting at a SYMBOLIC step size —"
+      , "that one needs a product of hypotheses, which a linear certificate cannot supply." ] ]

@@ -1,0 +1,6 @@
+-- Every Dream suite of MLambda.AI.Agent, run by `aleph test`.
+import Prelude
+import Test
+import qualified AI.Agent.Suites.Suites as Suites
+
+main = reportSummary (runSuites Suites.suites)

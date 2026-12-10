@@ -1,0 +1,23 @@
+# MLambda.AI.Agent.Scenes -- what the agents (MLambda.AI.Agent's agents/*.ha) decide, in Dream: each agent's engine told
+# beliefs and asked what it intends, has met, gave up and why, is minding and is credited for; and the theorems of
+# rules/Agency.hp, judged by the prover as each scene runs. Every .dm under Scenes/ becomes AI.Agent.Suites.<Stem>
+# before each build; `aleph test` runs them.
+[package]
+name    = "mlambda-ai-agent-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Agent.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime = "*"
+mlambda-shin-runtime  = "*"
+mlambda-ai-logic      = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-agent      = { path = "../../src/MLambda.AI.Agent" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Agent.Suites"
+
+[generators]
+mlambda-dream = "*"

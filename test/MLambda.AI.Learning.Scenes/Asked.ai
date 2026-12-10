@@ -1,0 +1,44 @@
+-- Asked -- what the scenes ask of the Learning samples, each answer a string: one step of the cliff (formulas/World.hb,
+-- over plain numbers), and the status of a theorem of rules/Identities.hp the prover judges as the scene runs.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import qualified MLambda.AI.Learning.Formulas.World as W
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Proving
+import MLambda.AI.Learning.Samples (shelf)
+
+-- A scene writes every number as a Float (Dream): a state and an action are read back as whole numbers.
+
+-- One step of the cliff from a state by an action (0 up, 1 right, 2 down, 3 left): where it lands, what it costs, and
+-- whether the episode is over.
+step :: Float -> Float -> String
+step state action = S.concatStr
+  [ "lands on ", whole (W.nextOf state action)
+  , ", costs ", whole (0.0 - W.rewardOf state action)
+  , ", ", ended (W.doneOf state action) ]
+
+ended :: Float -> String
+ended done = case done == 1.0 of
+  True -> "over"
+  False -> "goes on"
+
+-- The row and the column of a state (row 0 is the far row, row 2 the cliff's).
+placeOf :: Float -> String
+placeOf state = S.concatStr ["row ", whole (W.rowOf state), ", column ", whole (W.columnOf state)]
+
+whole :: Float -> String
+whole v = showInt (F.floatToInt v)
+
+-- What the prover made of one claim of <file>.hp, and why when it is not proved.
+status :: String -> String -> String
+status file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> case strEq (judgedStatus j) "Proved" of
+    True -> "Proved"
+    False -> S.concatStr [judgedStatus j, ": ", judgedDetail j]
+
+-- Every claim of <file>.hp, in its order: so a theorem added to the file is a scene nobody has written yet.
+claims :: String -> String
+claims file = S.join ", " (L.map judgedName (theorems shelf file))

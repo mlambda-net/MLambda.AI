@@ -1,0 +1,52 @@
+-- Main -- runs one Learning sample by name and prints what happened; with no name, lists them. A SWITCH, NOT A
+-- FRAMEWORK: a new sample is a type, its instance and a case. The learners compute with tensors, so the GPU is installed
+-- first (Hilbert.Host: the machine's GPU through Fusion), once, before any sample runs.
+--   aleph build --project <this folder> -o <program>; <program> <bandit|cliff|identities>
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified System.Env as Env
+import MLambda.Hilbert.Tensor.Install
+import MLambda.AI.Learning.Samples
+
+main :: Int
+main = case Env.getArgs () of
+  [] -> printed 0 listing
+  name : rest -> case sampleNamed (S.toLower name) of
+    Just lines -> printed 0 lines
+    Nothing -> printed 1 [S.concatStr ["There is no sample called '", name, "'. Run with no arguments for the list."]]
+
+-- The sample a name asks for, as the lines it prints.
+sampleNamed :: String -> Maybe [String]
+sampleNamed name = case installTensor of
+  installed -> case name of
+    "bandit" -> Just (shown BanditSample)
+    "cliff" -> Just (shown CliffSample)
+    "identities" -> Just (shown IdentitiesSample)
+    _ -> Nothing
+
+listing :: [String]
+listing = L.append ["MLambda.AI.Learning — pass a sample name:", ""]
+  [ entry BanditSample, entry CliffSample, entry IdentitiesSample ]
+
+entry :: Sample s => s -> String
+entry s = S.concatStr ["  ", padName (sampleName s), summary s]
+
+padName :: String -> String
+padName name = case S.length name >= 12 of
+  True -> name
+  False -> padName (strcat name " ")
+
+-- The lines printed, then the code the process ends with.
+printed :: Int -> [String] -> Int
+printed code lines = case L.foldl (\n l -> said n l) 0 lines of
+  _ -> endedWith code
+
+said :: Int -> String -> Int
+said n line = case putStrLn line of
+  _ -> n + 1
+
+endedWith :: Int -> Int
+endedWith code = case code of
+  0 -> 0
+  _ -> exitWith code

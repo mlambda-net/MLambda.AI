@@ -1,0 +1,172 @@
+-- Asked -- what the GPU scenes ask of the Actuarial sample, each answer a string: the corpus as House.hb's frame reads
+-- it, the fits over it, and the declared hazard. The corpus, its sales and the rows each fit is asked about are the
+-- sample's own (MLambda.AI.Actuarial.Purchase); what a scene counts or averages is formulas/Checks.hb.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import Data.Float.RoundTrip
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.Actuarial.Formulas.House as H
+import qualified MLambda.AI.Actuarial.Formulas.Valuation as V
+import qualified MLambda.AI.Actuarial.Formulas.Condition as C
+import qualified MLambda.AI.Actuarial.Formulas.Credit as K
+import qualified MLambda.AI.Actuarial.Scenes.Gpu.Checks as Q
+import MLambda.AI.Actuarial.Purchase
+
+-- A scene writes every number as a Float (Dream); the corpus is read once a scene, by the frame.
+
+-- What a question about the corpus answers, or why it could not be read.
+ofCorpus :: (H.House -> String) -> String
+ofCorpus question = case houses of
+  Left e -> strcat "the corpus could not be read: " e
+  Right h -> question h
+
+-- ── the frame (formulas/House.hb) ─────────────────────────────────────────────────────────────────────────
+
+-- How many sales the frame read.
+sales :: String -> String
+sales file = ofCorpus (\h -> showInt (L.length (T.valuesOf (H.housePrice h))))
+
+-- The least and the most of a column.
+spanOf :: String -> String
+spanOf column = ofCorpus (\h -> case columnNamed column h of
+  Just x -> S.concatStr [whole (single (T.minimumOf x)), " to ", whole (single (T.maximumOf x))]
+  Nothing -> strcat "there is no column called " column)
+
+columnNamed :: String -> H.House -> Maybe T.Tensor
+columnNamed column h = case column of
+  "price" -> Just (H.housePrice h)
+  "built" -> Just (H.houseBuilt h)
+  "quality" -> Just (H.houseQuality h)
+  "remodel" -> Just (H.houseRemodel h)
+  "frontage" -> Just (H.houseFrontage h)
+  _ -> Nothing
+
+-- How many entries of a column are numbers (a gap the fill missed would be NaN).
+presentIn :: String -> String
+presentIn column = ofCorpus (\h -> case columnNamed column h of
+  Just x -> whole (single (Q.present x))
+  Nothing -> strcat "there is no column called " column)
+
+-- How far the derived age is from `sold − built`, over every row.
+ageGap :: String -> String
+ageGap column = ofCorpus (\h -> whole (single (Q.ageGap (H.houseSold h) (H.houseBuilt h) (H.houseHouseAge h))))
+
+-- How many sales each zone code holds, 0 to 3.
+zones :: String -> String
+zones column = ofCorpus (\h -> S.join ", " (L.map (\z -> S.concatStr [showInt z, ": ", whole (single (Q.countAt (H.houseZone h) (T.scalarTensor (F.intToFloat z))))]) [0, 1, 2, 3]))
+
+-- How many houses were built before a year, and how many of them record a remodel in exactly another.
+builtBefore :: Float -> Float -> String
+builtBefore year remodelled = ofCorpus (\h -> S.concatStr
+  [ whole (single (Q.countBelow (H.houseBuilt h) (T.scalarTensor year))), " built before, "
+  , whole (single (Q.countBelowAt (H.houseBuilt h) (T.scalarTensor year) (H.houseRemodel h) (T.scalarTensor remodelled))), " of them remodelled in it" ])
+
+-- The one sale sold before it was built: its years, its size and its price.
+soldBeforeBuilt :: String -> String
+soldBeforeBuilt which = ofCorpus (\h ->
+  let rows = L.filter (\r -> ageAt r < 0.0) (rowsOf h) in
+  case rows of
+    [r] -> S.concatStr ["built ", whole (builtAt r), ", sold ", whole (soldAt r), ", ", whole (livingAt r), " sq ft, $", whole (priceAt r)]
+    _ -> S.concatStr [showInt (L.length rows), " such sales"])
+
+data Row = Row Float Float Float Float Float
+
+rowsOf :: H.House -> [Row]
+rowsOf h = rowsFrom (T.valuesOf (H.houseBuilt h)) (T.valuesOf (H.houseSold h)) (T.valuesOf (H.houseLiving h)) (T.valuesOf (H.housePrice h)) (T.valuesOf (H.houseHouseAge h))
+
+rowsFrom :: [Float] -> [Float] -> [Float] -> [Float] -> [Float] -> [Row]
+rowsFrom bs ss ls ps ages = case (bs, ss, ls, ps, ages) of
+  (b : br, s : sr, l : lr, p : pr, a : ar) -> Row b s l p a : rowsFrom br sr lr pr ar
+  _ -> []
+
+builtAt :: Row -> Float
+builtAt r = case r of
+  Row b s l p a -> b
+
+soldAt :: Row -> Float
+soldAt r = case r of
+  Row b s l p a -> s
+
+livingAt :: Row -> Float
+livingAt r = case r of
+  Row b s l p a -> l
+
+priceAt :: Row -> Float
+priceAt r = case r of
+  Row b s l p a -> p
+
+ageAt :: Row -> Float
+ageAt r = case r of
+  Row b s l p a -> a
+
+-- The mean condition rating of the houses aged in [lo, hi), to two places.
+meanCondition :: Float -> Float -> String
+meanCondition lo hi = ofCorpus (\h -> showFixed 2 (single (Q.meanInBand (H.houseCondition h) (H.houseHouseAge h) (T.scalarTensor lo) (T.scalarTensor hi))))
+
+-- ── the fair-value fit (formulas/Valuation.hb) ────────────────────────────────────────────────────────────
+
+-- The fit over every sale: [quality, living, age, 1]'s coefficients, to two places.
+fairFit :: String -> String
+fairFit which = ofCorpus (\h -> S.join " " (L.map (\v -> showFixed 2 v) (T.valuesOf (V.fairValueCoefficients (seen (salesOf h)) (prices (salesOf h))))))
+
+-- Whether quality and space raise the price and age lowers it.
+signsOfFit :: String -> String
+signsOfFit which = ofCorpus (\h -> case T.valuesOf (V.fairValueCoefficients (seen (salesOf h)) (prices (salesOf h))) of
+  [q, l, a, c] -> S.concatStr ["quality ", sign q, ", living ", sign l, ", age ", sign a]
+  other -> "four coefficients expected")
+
+sign :: Float -> String
+sign v = case v > 0.0 of
+  True -> "raises"
+  False -> "lowers"
+
+-- The spread: the standard deviation of what the fit leaves over, to the cent.
+spread :: String -> String
+spread which = ofCorpus (\h -> showFixed 2 (spreadAll h))
+
+spreadAll :: H.House -> Float
+spreadAll h = single (V.spreadOf (seen (salesOf h)) (prices (salesOf h)))
+
+-- The fair value of a house of a quality, living area and age, to the dollar.
+fairValue :: Float -> Float -> Float -> String
+fairValue quality living age = ofCorpus (\h -> showFixed 0 (fairOfHouse h quality living age))
+
+fairOfHouse :: H.House -> Float -> Float -> Float -> Float
+fairOfHouse h quality living age = single (V.fairValueOf (V.fairValueCoefficients (seen (salesOf h)) (prices (salesOf h))) (T.tensorOf [1, 4] [quality, living, age, 1.0]))
+
+-- An offer on that house in spreads over its fair value, to three places.
+offerInSpreads :: Float -> Float -> Float -> Float -> String
+offerInSpreads offer quality living age = ofCorpus (\h -> showFixed 3 (V.excessInSpreads offer (fairOfHouse h quality living age) (spreadAll h)))
+
+-- ── what a condition point is worth (formulas/Condition.hb) ───────────────────────────────────────────────
+
+-- The condition coefficient fitted over the sales aged in [lo, hi), to the cent.
+perPoint :: Float -> Float -> String
+perPoint lo hi = ofCorpus (\h ->
+  let band = L.filter (\s -> ageOf s - lo >= 0.0 && hi - ageOf s > 0.0) (salesOf h) in
+  showFixed 2 (valueAt 3 (C.conditionModel (inspected band) (prices band))))
+
+-- ── the declared hazard (formulas/Credit.hb) ──────────────────────────────────────────────────────────────
+
+-- The hazard ratio of a loan of a loan-to-value and a rate, on the declared coefficients, to six places.
+hazard :: Float -> Float -> String
+hazard ltv rate = showFixed 6 (hazardOf ltv rate)
+
+hazardOf :: Float -> Float -> Float
+hazardOf ltv rate = single (K.defaultHazard (T.tensorOf [1, 3] [ltv, rate, 1.0]) declaredHazard)
+
+-- Whether borrowing more of the price carries the higher hazard.
+higherLtvRiskier :: Float -> Float -> String
+higherLtvRiskier low high = case hazardOf high 0.05 - hazardOf low 0.05 > 0.0 of
+  True -> "yes"
+  False -> "no"
+
+-- ── as text ───────────────────────────────────────────────────────────────────────────────────────────────
+
+single :: T.Tensor -> Float
+single t = valueAt 0 t
+
+whole :: Float -> String
+whole v = showInt (F.floatToInt (F.round v))

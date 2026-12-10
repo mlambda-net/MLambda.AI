@@ -1,0 +1,24 @@
+# MLambda.AI.Actuarial.Scenes -- what the Actuarial sample (MLambda.AI.Actuarial) decides without a tensor, in Dream:
+# the synthesised loan, the repair exposure and the ruin theory over plain numbers (formulas/*.hb), the three agents'
+# lines (agents/*.ha), the panel's veto (rules/Adjudicator.hs), what a risk judgement means (rules/Risk.hs), and the
+# theorems of rules/*.hp, judged by the prover as each scene runs. Every .dm under Scenes/ becomes
+# AI.Actuarial.Suites.<Stem> before each build; `aleph test` runs them.
+[package]
+name    = "mlambda-ai-actuarial-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Actuarial.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime = "*"
+mlambda-shin-runtime  = "*"
+mlambda-ai-logic      = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-actuarial  = { path = "../../src/MLambda.AI.Actuarial" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Actuarial.Suites"
+
+[generators]
+mlambda-dream = "*"

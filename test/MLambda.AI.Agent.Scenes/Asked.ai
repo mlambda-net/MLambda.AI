@@ -1,0 +1,109 @@
+-- Asked -- what the scenes ask of the agents, each answer a string: an agent's engine told beliefs, then asked one of
+-- the doorways every agent answers, and the status of a theorem of rules/Agency.hp the prover judges as the scene runs.
+-- The agents, their rows and their doorways are the samples' own (MLambda.AI.Agent.Samples).
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as T
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import MLambda.AI.Agent.Samples
+
+-- A scene writes every number as a Float (Dream): degrees and counts are read back as whole numbers.
+
+-- What an agent's engine answers at one doorway about one of it: its plans, the plans with the goal each serves, the
+-- goals met or given up, the reasons, what it is minding, and its credit.
+asked :: E.Engine -> String -> String -> String
+asked engine doorway who = case doorway of
+  "intends" -> dashed (intended engine who)
+  "serves" -> dashed (rowsAnswered engine "intentions" [who] ["plan", "goal"])
+  "met" -> dashed (met engine who)
+  "abandoned" -> dashed (abandoned engine who)
+  "reasons" -> dashed (rowsAnswered engine "reasons" [who] ["goal", "reason"])
+  "minding" -> dashed (minding engine who)
+  "credit" -> dashed (credited engine who)
+  other -> strcat "there is no doorway called " other
+
+-- ── the thermostat ────────────────────────────────────────────────────────────────────────────────────────────
+
+-- One thermostat, t1, believing the room at some degrees.
+thermostat :: Float -> String -> String
+thermostat degrees doorway = asked (holding Thermostat (warmAt "t1" degrees)) doorway "t1"
+
+warmAt :: String -> Float -> [Kb.Fact]
+warmAt who degrees = L.append (wanting who "Comfortable" "Watching") [about "Temperature" who [T.int (F.floatToInt degrees)]]
+
+-- Two thermostats in one engine, t1 and t2, at their own degrees: what each intends.
+twoThermostats :: Float -> Float -> String
+twoThermostats first second =
+  let engine = holding Thermostat (L.append (warmAt "t1" first) (warmAt "t2" second)) in
+  S.concatStr ["t1 ", dashed (intended engine "t1"), "; t2 ", dashed (intended engine "t2")]
+
+-- One thermostat told the room at some degrees, then told it at others: what it intends after.
+thermostatTold :: Float -> Float -> String
+thermostatTold before after =
+  let engine = E.assertBatch (holding Thermostat (warmAt "t3" before)) [about "Temperature" "t3" [T.int (F.floatToInt after)]] in
+  dashed (intended engine "t3")
+
+-- ── the collector ─────────────────────────────────────────────────────────────────────────────────────────────
+
+-- One collector, c1, believing it has gathered some.
+collector :: Float -> String -> String
+collector count doorway = asked (holding Collector (gatheredBy "c1" count)) doorway "c1"
+
+gatheredBy :: String -> Float -> [Kb.Fact]
+gatheredBy who count = L.append (wanting who "Enough" "Gathering") [about "Gathered" who [T.int (F.floatToInt count)]]
+
+-- Two collectors in one engine, a and b: what each has met and intends.
+twoCollectors :: Float -> Float -> String
+twoCollectors first second =
+  let engine = holding Collector (L.append (gatheredBy "a" first) (gatheredBy "b" second)) in
+  S.concatStr ["a met ", dashed (met engine "a"), ", intends ", dashed (intended engine "a"), "; b met ", dashed (met engine "b"), ", intends ", dashed (intended engine "b")]
+
+-- A collector told it has gathered some, then told it has gathered more: what it has met before and after.
+collectorTold :: Float -> Float -> String
+collectorTold before after =
+  let first = holding Collector (gatheredBy "c9" before) in
+  let later = E.assertBatch first [about "Gathered" "c9" [T.int (F.floatToInt after)]] in
+  S.concatStr ["before ", dashed (met first "c9"), "; after ", dashed (met later "c9")]
+
+-- ── the cleaner ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- One cleaner, c1, in a house: dirt it can reach (reachable), dirt behind a locked door (blocked), or a room already
+-- cleaned (cleaned).
+cleaner :: String -> String -> String
+cleaner house doorway = asked (holding Cleaner (housed "c1" house "kitchen")) doorway "c1"
+
+housed :: String -> String -> String -> [Kb.Fact]
+housed who house room = L.append (wanting who "Spotless" "Cleaning") (roomRows who house room)
+
+roomRows :: String -> String -> String -> [Kb.Fact]
+roomRows who house room = case house of
+  "reachable" -> [about "Dirt" who [T.text room], about "Reachable" who [T.text room]]
+  "blocked" -> [about "Dirt" who [T.text room], about "Blocked" who [T.text room]]
+  "cleaned" -> [about "Cleaned" who [T.text room]]
+  _ -> []
+
+-- Two cleaners in one engine, x with the hall reachable and y with it locked: what each intends and gave up.
+twoCleaners :: String -> String
+twoCleaners room =
+  let engine = holding Cleaner (L.append (housed "x" "reachable" room) (housed "y" "blocked" room)) in
+  S.concatStr ["x intends ", dashed (intended engine "x"), ", gave up ", dashed (abandoned engine "x"), "; y intends ", dashed (intended engine "y"), ", gave up ", dashed (abandoned engine "y")]
+
+-- ── Agency.hp ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- What the prover made of one claim of <file>.hp, and why when it is not proved.
+status :: String -> String -> String
+status file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> case strEq (judgedStatus j) "Proved" of
+    True -> "Proved"
+    False -> S.concatStr [judgedStatus j, ": ", judgedDetail j]
+
+-- Every claim of <file>.hp, in its order: so a theorem added to the file is a scene nobody has written yet.
+claims :: String -> String
+claims file = S.join ", " (L.map judgedName (theorems shelf file))

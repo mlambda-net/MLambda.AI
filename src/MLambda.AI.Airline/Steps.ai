@@ -1,0 +1,151 @@
+-- Steps -- runs a plan from plans/Reply.hk and answers each command word it sends.
+--
+-- THE PLAN LEADS, THE HOST FOLLOWS. The plan sends a word on `act` and waits on `done`; this hands the word to the host,
+-- and the host's one-word answer is what the plan receives. When the plan finishes, so does this. The host never
+-- decides what comes next -- which is the point of having a plan.
+--
+-- RUN DIRECTLY OVER THE PROCESS the Hilbert grammar reads from Reply.hk (as MLambda.Hilbert.ArsMagna's Steps runs
+-- Alchemist.hk): a send asks the host, a receive binds the answer, a match picks its arm, `believe` is journalled, and a
+-- plan named is run in turn. A reply is one act of one agent, and a process that never waits on anything but its host,
+-- so it runs to its end synchronously. The host is threaded through: each answer comes with the host as it is after.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import MLambda.Grammar.Hilbert.AST
+import qualified MLambda.Grammar.Hilbert.HilbertShinParser as HSP
+import qualified MLambda.AI.Airline.Plans as Plans
+
+-- WHO ANSWERS A PLAN'S WORDS, as a role: the answer, and the host as it is after; or the failure that aborts the plan.
+trait PlanHost h where
+  serve :: h -> String -> Served h
+
+data Served h = Served String h | Failed String
+
+-- A plan run so far: the host, what its receives bound, the answer waiting to be received, every command sent and
+-- every belief journalled (both in order), and the failure that aborted it, if one did.
+data Run h = Run h [(String, String)] (Maybe String) [String] [String] (Maybe String)
+
+runHostOf :: Run h -> h
+runHostOf r = case r of
+  Run h _ _ _ _ _ -> h
+
+-- Every command the plan sent, in order.
+runStepsOf :: Run h -> [String]
+runStepsOf r = case r of
+  Run _ _ _ s _ _ -> L.reverse s
+
+-- What the plan came to believe while it ran, as `name(arg, …)`, in order.
+runBeliefsOf :: Run h -> [String]
+runBeliefsOf r = case r of
+  Run _ _ _ _ b _ -> L.reverse b
+
+-- Why the plan was aborted, if it was.
+runFailureOf :: Run h -> Maybe String
+runFailureOf r = case r of
+  Run _ _ _ _ _ f -> f
+
+-- The plans of Reply.hk, by name, read once.
+replyPlans :: [(String, Proc)]
+replyPlans = case L.find (\t -> strEq (fstP t) "Reply.hk") Plans.planTexts of
+  Just t -> plansOf (sndP t)
+  Nothing -> []
+
+-- Every plan a `.hk` text declares, with its body.
+plansOf :: String -> [(String, Proc)]
+plansOf text = case HSP.parse text "Reply" of
+  Document _ decls _ -> L.concatMap planOf decls
+
+planOf :: Decl -> [(String, Proc)]
+planOf d = case d of
+  PlanDef name _ _ members _ -> L.concatMap (\m -> bodyOf name m) members
+  _ -> []
+
+bodyOf :: String -> PlanMember -> [(String, Proc)]
+bodyOf name m = case m of
+  BodyMember p _ -> [(name, p)]
+  _ -> []
+
+-- RUN A PLAN TO ITS END, answering every word it sends with the host's answer. A plan Reply.hk does not hold runs
+-- nothing.
+runPlan :: PlanHost h => String -> h -> Run h
+runPlan name host =
+  let start = Run host [] Nothing [] [] Nothing in
+  case L.find (\p -> strEq (fstP p) name) replyPlans of
+    Just p -> executed start (sndP p)
+    Nothing -> start
+
+-- ONE STEP OF A PROCESS, in order: a send is answered at once, so a receive after it finds the answer waiting. An
+-- aborted run does nothing more.
+executed :: PlanHost h => Run h -> Proc -> Run h
+executed run p = case runFailureOf run of
+  Just _ -> run
+  Nothing -> stepped run p
+
+stepped :: PlanHost h => Run h -> Proc -> Run h
+stepped run p = case p of
+  Send e _ -> sent run (wordOf run e)
+  Receive var _ -> received run var
+  Sequence first rest -> executed (executed run first) rest
+  Labelled _ inner -> executed run inner
+  Choice first _ -> executed run first
+  Cases e arms other -> armed run (wordOf run e) arms other
+  Believe fact -> believed run (factWritten run fact)
+  Invoke name _ -> case L.find (\q -> strEq (fstP q) name) replyPlans of
+    Just q -> executed run (sndP q)
+    Nothing -> run
+  _ -> run
+
+sent :: PlanHost h => Run h -> String -> Run h
+sent run command = case run of
+  Run host bound _ steps beliefs _ -> case serve host command of
+    Served answer after -> Run after bound (Just answer) (command : steps) beliefs Nothing
+    Failed why -> Run host bound Nothing (command : steps) beliefs (Just why)
+
+received :: Run h -> String -> Run h
+received run var = case run of
+  Run host bound waiting steps beliefs failure -> Run host ((var, fromMaybe "" waiting) : bound) Nothing steps beliefs failure
+
+believed :: Run h -> String -> Run h
+believed run fact = case run of
+  Run host bound waiting steps beliefs failure -> Run host bound waiting steps (fact : beliefs) failure
+
+armed :: PlanHost h => Run h -> String -> [ProcArm] -> Maybe Proc -> Run h
+armed run word arms other = case L.find (\a -> armMatches run word a) arms of
+  Just (ProcArm _ body) -> executed run body
+  Nothing -> case other of
+    Just body -> executed run body
+    Nothing -> run
+
+armMatches :: Run h -> String -> ProcArm -> Bool
+armMatches run word a = case a of
+  ProcArm shape _ -> strEq (wordOf run shape) word
+
+-- What a word in a plan is: a literal, a number, or what a receive bound.
+wordOf :: Run h -> Expr -> String
+wordOf run e = case e of
+  Str s -> s
+  Num n -> numberWritten n
+  Ref name -> case run of
+    Run _ bound _ _ _ _ -> case L.find (\b -> strEq (fstP b) name) bound of
+      Just (_, v) -> v
+      Nothing -> name
+  _ -> ""
+
+-- A fact as it is journalled: `reviewed(upheld)`, `replied(1)`.
+factWritten :: Run h -> Expr -> String
+factWritten run fact = case fact of
+  Call name args -> S.concatStr [name, "(", S.join ", " (L.map (\a -> wordOf run a) args), ")"]
+  _ -> wordOf run fact
+
+numberWritten :: Float -> String
+numberWritten n = showInt (F.floatToInt n)
+
+fstP :: (a, b) -> a
+fstP p = case p of
+  (a, _) -> a
+
+sndP :: (a, b) -> b
+sndP p = case p of
+  (_, b) -> b

@@ -2,11 +2,17 @@
 --
 -- THE ALGEBRA A TEXTBOOK DOES ON A WHITEBOARD, and an implementation silently assumes. `QTable.hb`
 -- and `Sarsa.hb` compute targets and subtract estimates; this file proves the identities those
--- computations stand on, and the build refuses to finish if one of them stops holding.
+-- computations stand on, judged by the prover as the sample (and its scenes) run.
 --
--- NO AXIOMS AND NO LEMMAS. Each theorem stands on its own certificate: `ring` normalises both sides
--- of an identity to the same polynomial, and `linarith` refutes the negation of an inequality with a
--- non-negative combination the kernel adds up itself. Nothing below leans on the one above it.
+-- NO AXIOMS AND NO LEMMAS. Each theorem stands on the kernel's own computation: `ring` writes both sides
+-- back as one `Ring` expression each and the kernel computes that they are the same polynomial;
+-- `linarith` gives the premises as bounds and the kernel adds them up itself. Nothing below leans on the
+-- one above it.
+--
+-- OVER THE INTEGERS, EXACTLY (Identities.hs is `theory Identities (Integer)`). Nothing is assumed of a
+-- Double's arithmetic, and Math.Theories has no exact rationals yet, so an identity with a literal
+-- denominator is stated with it CLEARED: the half step multiplied through by 2, the ε/4 row by 4. The
+-- same identity over a field, divided back, is the one the learners compute.
 --
 -- WHAT IS NOT HERE, AND WHY — because a corpus that quietly stopped short would be worse than one
 -- that says so:
@@ -55,8 +61,9 @@ proof
   ring
 qed
 
--- `GridworldTests` spends this one: at rate 0.5 an entry moves exactly halfway to its target.
-theorem a_half_step_lands_halfway : c + (1 / 2) * (t - c) = (c + t) / 2
+-- The cliff's scenes spend this one: at rate 0.5 an entry moves exactly halfway to its target. Stated
+-- doubled: twice a half step from c toward t is c + t.
+theorem a_half_step_lands_halfway : 2 * c + (t - c) = c + t
 proof
   ring
 qed
@@ -75,8 +82,9 @@ qed
 -- THE TERM EVERY BRANCHING IMPLEMENTATION FORGETS. Over four actions the greedy one is chosen with
 -- 1 − ε + ε/4 and each other with ε/4, and those four chances sum to one. `BanditTests` measures the
 -- three-action version of the same fact; this proves the four-action one for every ε at once.
--- Stated at a LITERAL four, because ε/n is a division by a variable at any symbolic n.
-theorem an_epsilon_greedy_row_sums_to_one : (1 - e + e / 4) + e / 4 + e / 4 + e / 4 = 1
+-- Stated at a LITERAL four, because ε/n is a division by a variable at any symbolic n; and multiplied
+-- through by that four (each chance in quarters: the greedy one 4 − 4ε + ε, each other ε).
+theorem an_epsilon_greedy_row_sums_to_one : (4 - 4 * e + e) + e + e + e = 4
 proof
   ring
 qed
@@ -91,9 +99,9 @@ qed
 -- together. The kernel says so exactly: "`linarith` found no linear combination that refutes
 -- c + a · (t - c) ≤ t". There is no `nlinarith` in this language (HP0003).
 --
--- SPELLED AS `a_half_step_lands_halfway` SPELLS THE STEP, `(1 / 2) * (t − c)`. A constant multiplier
--- is a coefficient to `linarith` however it is written -- `1 / 2`, `0.5` or a divisor of `2`.
-theorem a_half_step_does_not_pass_its_target : ∀ c t, c <= t ⇒ c + (1 / 2) * (t - c) <= t
+-- SPELLED AS `a_half_step_lands_halfway` SPELLS THE STEP, doubled: twice the half step from c is
+-- 2c + (t − c), and it does not pass twice the target.
+theorem a_half_step_does_not_pass_its_target : ∀ c t, c <= t ⇒ 2 * c + (t - c) <= 2 * t
 proof
   intro c t below
   linarith

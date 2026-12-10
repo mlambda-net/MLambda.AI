@@ -1,0 +1,63 @@
+-- Main -- a console chat with the airline assistant, over DeepSeek; then the theorems of rules/Policy.hp, proved by the
+-- kernel as this runs.
+--
+-- THE KEY COMES FROM THE ENVIRONMENT. Set LLM-API (or LLM_API where a shell cannot spell a hyphen) to a DeepSeek API
+-- key. The address the prompts go to is Llm's deepSeekEndpoint, a constant, and nothing reads it from configuration.
+--   aleph build --project <this folder> -o <program>; LLM_API=<key> <program>
+-- With `--theorems` it proves Policy.hp and needs no key.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified System.Env as Env
+import System.Console
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Airline.Texts as Texts
+import MLambda.AI.Airline.Records
+import MLambda.AI.Airline.Llm
+import MLambda.AI.Airline.Desk
+
+main :: Int
+main = case Env.getArgs () of
+  "--theorems" : _ -> printed (S.join "\n" (verdicts (Shelf Texts.texts) "Policy")) 0
+  _ -> chatWith (keyFrom Env.getEnv)
+
+chatWith :: Maybe String -> Int
+chatWith key = case key of
+  Just k -> case printed (S.join "\n" banner) 0 of
+    _ -> chatting (openDesk (DeepSeek k) shippedWording shippedBookings)
+  Nothing -> case eputStrLn (S.concatStr ["No DeepSeek key. Set the environment variable ", keyVariable, " (or ", keyVariableAlias, ") and run again."]) of
+    _ -> 1
+
+banner :: [String]
+banner =
+  [ "Airline assistant -- refunds and bereavement fares, answered from written policy.", ""
+  , "In Moffatt v. Air Canada (2024 BCCRT 149) a chatbot promised a bereavement refund the written"
+  , "policy did not allow, and the airline was held to it. Here a model drafts and phrases, and"
+  , "Policy.hs -- every policy an obligation O or a prohibition F -- decides. Every reply names its norms.", ""
+  , "Bookings you can ask about:"
+  , "  MOF240  already flown, non-refundable  (the Moffatt situation)"
+  , "  FUT315  not flown yet, non-refundable"
+  , "  RFD512  not flown yet, refundable"
+  , "  CXL777  cancelled by the airline", ""
+  , strcat "Policies: " (sourceOf shippedWording)
+  , "Type 'quit' to leave.", "" ]
+
+-- One message at a time until the customer leaves or the input ends.
+chatting :: Desk DeepSeek -> Int
+chatting desk = case putStr "You: " of
+  _ -> case isEOF () of
+    True -> 0
+    False -> answeredLine desk (S.trim (readLine ()))
+
+answeredLine :: Desk DeepSeek -> String -> Int
+answeredLine desk line = case (S.eqIgnoreCase line "quit", S.isEmpty line) of
+  (True, _) -> 0
+  (_, True) -> chatting desk
+  _ -> case handle desk line of
+    Turn _ after lines -> case putStrLn (S.join "\n" lines) of
+      _ -> chatting after
+
+-- The exit code, once the text is printed.
+printed :: String -> Int -> Int
+printed text code = case putStrLn text of
+  _ -> code

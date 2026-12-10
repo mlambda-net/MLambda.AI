@@ -1,0 +1,21 @@
+# MLambda.AI.Learning.Scenes -- what the Learning samples (MLambda.AI.Learning) decide without a tensor, in Dream: the
+# cliff's rules (formulas/World.hb) asked step by step, and the theorems of rules/Identities.hp, judged by the prover as
+# each scene runs. Every .dm under Scenes/ becomes AI.Learning.Suites.<Stem> before each build; `aleph test` runs them.
+[package]
+name    = "mlambda-ai-learning-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Learning.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime = "*"
+mlambda-ai-logic      = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-learning   = { path = "../../src/MLambda.AI.Learning" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Learning.Suites"
+
+[generators]
+mlambda-dream = "*"

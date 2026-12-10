@@ -1,0 +1,33 @@
+# MLambda.AI.Learning.Scenes.Gpu -- what the Learning samples (MLambda.AI.Learning) compute over tensors, on the
+# machine's GPU through Fusion (Hilbert.Host), in Dream: the bandit's beliefs and chances, one TD step of each learner,
+# and Q-learning and Sarsa trained on the cliff. The mock answers every graph with zeros, so these values are checked on
+# the real device, and the workspace's [ci] skip leaves this suite out of the runners. Every .dm under Scenes/ becomes
+# AI.Learning.Gpu.Suites.<Stem> before each build:
+#   aleph build --test --project <absolute path to this folder> -o <program>; <program>
+[package]
+name    = "mlambda-ai-learning-scenes-gpu"
+version = "0.1.0"
+namespace = "MLambda.AI.Learning.Scenes.Gpu"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime  = "*"
+mlambda-hilbert-tensor = "*"
+mlambda-hilbert-host   = "*"
+mlambda-ai-learning    = { path = "../../src/MLambda.AI.Learning" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Learning.Gpu.Suites"
+
+# Its tests need the machine's GPU: a workspace's `aleph test` leaves them out (and CI).
+[test]
+gpu = true
+
+# A GPU suite runs as a program: glibc linked dynamically, so it can open the vendor drivers (libcuda, libvulkan).
+[platform.linux]
+link = "dynamic"
+
+[generators]
+mlambda-dream = "*"

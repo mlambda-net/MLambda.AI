@@ -1,0 +1,45 @@
+# MLambda.AI.Learning -- reinforcement learning as `.hb` models over tensors (formulas/*.hb): a bandit, Q-learning and
+# Sarsa, written as Aleph by the native Hilbert compiler and computed by Hilbert.Tensor on the machine's GPU through
+# Fusion (Hilbert.Host); the cliff they walk (formulas/World.hb); and rules/Identities.hp, the algebra the learners rely
+# on, judged by the prover (MLambda.Math.Proof) as the sample runs. Aleph only draws actions and prints.
+#   aleph build --project <this folder> -o <program>; <program> <bandit|cliff|identities>
+[package]
+name    = "mlambda-ai-learning"
+version = "0.1.0"
+namespace = "MLambda.AI.Learning"
+
+[dependencies]
+mlambda-hilbert-runtime        = "*"
+mlambda-hilbert-host           = "*"
+mlambda-hilbert-tensor         = "*"
+mlambda-hilbert-tensor-runtime = "*"
+mlambda-grammar-hilbert        = "*"
+mlambda-math-proof             = "*"
+mlambda-math-theories          = "*"
+mlambda-math-theories-kernel   = "*"
+mlambda-ai-logic               = { path = "../MLambda.AI.Logic" }
+
+# The learners and the world, each file its module MLambda.AI.Learning.Formulas.<File>.
+[generate.formulas]
+generator = "mlambda-hilbert-compiler"
+input     = "formulas"
+namespace = "MLambda.AI.Learning.Formulas"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/Identities.hp and .hs), carried as MLambda.AI.Learning.Texts.texts. The
+# theory has no rules, so no engine is generated from it.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Learning.Texts"
+binding   = "texts"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed    = "*"
+
+# EVERY LEARNER COMPUTES ON THE GPU, through Fusion (Hilbert.Host). On Linux the program is linked against the system's
+# glibc, so Fusion can open the vendor's driver (libcuda, libvulkan) as it runs; a static musl program, or `aleph run`
+# (the JIT, in the compiler's own musl process), cannot. Build it, then run it.
+[platform.linux]
+link = "dynamic"

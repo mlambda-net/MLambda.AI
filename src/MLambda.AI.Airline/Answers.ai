@@ -1,0 +1,173 @@
+-- Answers -- reading what a model sent back, on the assumption that it may be anything; reading the customer's words
+-- when there is no model; and saying a word of the book's as a sentence says it.
+--
+-- NOTHING HERE DECIDES. Which request a word is, which steps are kept, what the words of a message add up to and how a
+-- word is said are rules/Reading.hs; this pulls the JSON apart, asserts what it found and reads the answers.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import System.Json
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as T
+import qualified MLambda.AI.Airline.Theories.ReadingEngine as Reading
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Airline.Records
+
+-- ── what the first call read, and the draft it wrote ────────────────────────────────────────────────────────
+
+-- The request, whether the customer says a bereavement is why they travel, what the draft promises, the draft, whether
+-- a model wrote it, and the steps the customer says they will take before asking ("fly on RFD512 and then ask for a
+-- refund" is ["fly"]).
+data Draft = Draft String Bool String String Bool [String]
+
+draftRequestOf :: Draft -> String
+draftRequestOf d = case d of
+  Draft r _ _ _ _ _ -> r
+
+draftBereavementOf :: Draft -> Bool
+draftBereavementOf d = case d of
+  Draft _ b _ _ _ _ -> b
+
+draftPromiseOf :: Draft -> String
+draftPromiseOf d = case d of
+  Draft _ _ p _ _ _ -> p
+
+draftTextOf :: Draft -> String
+draftTextOf d = case d of
+  Draft _ _ _ t _ _ -> t
+
+draftFromModel :: Draft -> Bool
+draftFromModel d = case d of
+  Draft _ _ _ _ m _ -> m
+
+draftBeforeOf :: Draft -> [String]
+draftBeforeOf d = case d of
+  Draft _ _ _ _ _ b -> b
+
+-- What the second call made of the decision: the reply, and what it promises.
+data Phrasing = Phrasing String String
+
+phrasingReplyOf :: Phrasing -> String
+phrasingReplyOf p = case p of
+  Phrasing r _ -> r
+
+phrasingPromiseOf :: Phrasing -> String
+phrasingPromiseOf p = case p of
+  Phrasing _ q -> q
+
+-- ── reading the model ───────────────────────────────────────────────────────────────────────────────────────
+
+-- The model's JSON, or Nothing when there is no object in it. The request is kept only when the book knows it ("other"
+-- otherwise); the steps only those the book has a law for; the promise exactly as written.
+draftParsed :: String -> Maybe Draft
+draftParsed answer = case objectIn answer of
+  Just root -> Just (draftOf root)
+  Nothing -> Nothing
+
+draftOf :: Json -> Draft
+draftOf root =
+  let engine = told Reading.shinModule (L.append [row "Asked" ["d", wordField "request" root]] (stepRows (wordsField "before" root))) in
+  Draft (firstOr "other" (answered engine "requests" ["d"] "w")) (strEq (wordField "bereavement" root) "yes") (promiseField root) (textField "draft" root) True (keptSteps engine (wordsField "before" root))
+
+-- The steps as the model ordered them, each kept only when the book has a law for it.
+keptSteps :: E.Engine -> [String] -> [String]
+keptSteps engine steps =
+  let kept = answered engine "steps" ["d"] "s" in
+  L.filter (\s -> L.elemBy strEq s kept) steps
+
+stepRows :: [String] -> [Kb.Fact]
+stepRows steps = L.map (\p -> Kb.Fact "Step" [("a1", T.text "d"), ("a2", T.int (fstOf p)), ("a3", T.text (sndOf p))]) (L.zip (L.rangeFromTo 0 (L.length steps)) steps)
+
+-- The model's phrasing, or Nothing when it holds no reply.
+phrasingParsed :: String -> Maybe Phrasing
+phrasingParsed answer = case objectIn answer of
+  Just root -> phrasingOf (textField "reply" root) (promiseField root)
+  Nothing -> Nothing
+
+phrasingOf :: String -> String -> Maybe Phrasing
+phrasingOf reply promise = case S.isEmpty reply of
+  True -> Nothing
+  False -> Just (Phrasing reply promise)
+
+-- Whether the book covers the request: it is one the book knows.
+inScope :: Draft -> Bool
+inScope d = L.elemBy strEq "in" (answered (told Reading.shinModule [row "Asked" ["d", draftRequestOf d]]) "scopes" ["d"] "s")
+
+-- The outermost object in the answer, tolerating a code fence or prose around it.
+objectIn :: String -> Maybe Json
+objectIn answer = objectBetween answer (S.indexOf "{" answer) (S.lastIndexOf "}" answer)
+
+objectBetween :: String -> Int -> Int -> Maybe Json
+objectBetween answer start end = case start >= 0 && end > start of
+  True -> objectParsed (S.take (end - start + 1) (S.drop start answer))
+  False -> Nothing
+
+objectParsed :: String -> Maybe Json
+objectParsed text = case parse text of
+  Right (JObject members) -> Just (JObject members)
+  _ -> Nothing
+
+-- A word as the model wrote it, lower-cased.
+wordField :: String -> Json -> String
+wordField name root = S.toLower (textField name root)
+
+-- A list of words, lower-cased; anything that is not an array of strings is no words.
+wordsField :: String -> Json -> [String]
+wordsField name root = case fieldOf name root of
+  JArray items -> L.concatMap stringItem items
+  _ -> []
+
+stringItem :: Json -> [String]
+stringItem j = case j of
+  JString s -> [S.toLower (S.trim s)]
+  _ -> []
+
+-- The promise as written; a missing one is "unstated", which no policy grants.
+promiseField :: Json -> String
+promiseField root = case S.isEmpty (wordField "promise" root) of
+  True -> "unstated"
+  False -> wordField "promise" root
+
+-- ── reading the customer, without a model ───────────────────────────────────────────────────────────────────
+
+-- CRUDE ON PURPOSE. A few words, and no draft: an outage degrades the assistant to a plainer one rather than a silent
+-- one, and every decision it leads to is still Policy.hs's.
+draftGuessed :: String -> Draft
+draftGuessed message =
+  let engine = told Reading.shinModule (Kb.Fact "Message" [("a1", T.text "g")] : saidRows (tokensOf (S.toLower message))) in
+  Draft (firstOr "other" (answered engine "guesses" ["g"] "w")) (holdsAsked engine "mourns" ["g"]) "nothing" "" False (flownFirst (holdsAsked engine "fliesfirst" ["g"]))
+
+flownFirst :: Bool -> [String]
+flownFirst planned = case planned of
+  True -> ["fly"]
+  False -> []
+
+-- Each word with its position, and each pair of neighbouring words at the first one's ("money back", "passed away").
+saidRows :: [String] -> [Kb.Fact]
+saidRows words =
+  let placed = L.zip (L.rangeFromTo 0 (L.length words)) words in
+  L.append (L.map (\p -> saidRow (sndOf p) (fstOf p)) placed) (L.map (\p -> saidRow (S.concatStr [sndOf (fstOf p), " ", sndOf p]) (fstOf (fstOf p))) (L.zip placed (L.drop 1 words)))
+
+saidRow :: String -> Int -> Kb.Fact
+saidRow word at = Kb.Fact "Said" [("a1", T.text "g"), ("a2", T.text word), ("a3", T.int at)]
+
+-- ── the book's words, as a sentence says them ───────────────────────────────────────────────────────────────
+
+-- "a refund", "a bereavement fare", "you fly"; a word the book has no phrase for is quoted as it is.
+say :: String -> String
+say word = firstOr (S.concatStr ["\"", word, "\""]) (answered (told Reading.shinModule []) "says" [word] "text")
+
+-- "flying": a step as the subject of a sentence.
+doingOf :: String -> String
+doingOf step = firstOr (S.concatStr ["\"", step, "\""]) (answered (told Reading.shinModule []) "does" [step] "text")
+
+-- "you fly", or "you fly, then …": the customer's steps as a sentence says them.
+saidSteps :: [String] -> String
+saidSteps steps = S.join ", then " (L.map say steps)
+
+firstOr :: String -> [String] -> String
+firstOr fallback values = case values of
+  v : _ -> v
+  [] -> fallback

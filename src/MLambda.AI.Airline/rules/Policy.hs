@@ -32,21 +32,18 @@
 --
 -- THE POLICIES ARE MODELLED, NOT QUOTED: simplified from the bereavement policy as the tribunal describes
 -- it and from common refund rules. Their ids are the ones in data/policies.json, where their wording lives.
-sort Party
-sort Act
-sort Event
+-- WORDS ARE STRINGS. A party, an act, an event, a fare's kind and a policy's id are the words the laws name
+-- ("airline", "refund", "fly", "BRV-2"), and a word is a String; only a moment is a sort of its own.
 sort Moment
-sort Policy
-sort Kind
 
-theory Policy (Party, Act, Event, Moment, Policy, Kind)
+theory Policy (Moment)
 {
   -- ── the trace: moments, and what the customer does between them ─────────────────────────────────
   --
   -- SEEDED BY THE HOST, as time is in Traffic.hs: a rule cannot conclude that a moment exists (HS0022).
   def moment(id: Moment)
   def next(now: Moment, then: Moment)
-  def happens(at: Moment, what: Event)
+  def happens(at: Moment, what: String)
 
   law nowIsLater  = ∀ m,     moment(m) ⇒ later(m, m)
   law stepIsLater = ∀ m n,   next(m, n) ⇒ later(m, n)
@@ -57,14 +54,24 @@ theory Policy (Party, Act, Event, Moment, Policy, Kind)
   -- THE BOOKING IS THE SYSTEM OF RECORD, asserted at the first moment: `travelled`, `fare` and
   -- `cancelledByAirline` come from data/bookings.json, never from a model. The request is the customer's
   -- word, and the host asks it at every moment of the trace so the book can say how the answer changes.
-  def party(id: Party)
-  def act(id: Act)
-  def request(at: Moment, what: Act)
+  def party(id: String)
+  def act(id: String)
+  def request(at: Moment, what: String)
   def bereavement(at: Moment)
   def travelled(at: Moment)
-  def fare(at: Moment, kind: Kind)
+  def fare(at: Moment, kind: String)
   def cancelledByAirline(at: Moment)
-  def did(at: Moment, who: Party, what: Act)
+  def did(at: Moment, who: String, what: String)
+
+  -- A PROMISE IS AN ACT OF THE ASSISTANT'S, and "nothing" promises nothing. Any other word -- one a model invented
+  -- included -- is an act the assistant did at that moment, and CHAT-1 judges it like any other.
+  def promised(at: Moment, what: String)
+  def empty(what: String)
+
+  fact empty("nothing")
+
+  law promiseIsAnAct  = ∀ m a, promised(m, a) ∧ ¬ empty(a) ⇒ act(a)
+  law promiseIsADeed  = ∀ m a, promised(m, a) ∧ ¬ empty(a) ⇒ did(m, "assistant", a)
 
   -- FLOWN IS A FLUENT: true if the record says so, true the moment after flying, and true ever after.
   law flownOnRecord   = ∀ m,   travelled(m) ⇒ flown(m)
@@ -77,8 +84,8 @@ theory Policy (Party, Act, Event, Moment, Policy, Kind)
   law bereavementStays = ∀ m n,   bereavement(m) ∧ next(m, n) ⇒ bereavement(n)
 
   -- ── the deontic frame ──────────────────────────────────────────────────────────────────────────
-  def holds(at: Moment, what: Act)
-  def idealSeed(who: Party, from: Moment, to: Moment)
+  def holds(at: Moment, what: String)
+  def idealSeed(who: String, from: Moment, to: Moment)
 
   modality O(i) over ideal at holds
 
@@ -140,14 +147,22 @@ theory Policy (Party, Act, Event, Moment, Policy, Kind)
   -- of a counter-example.
   law owedAtNoMoment  = ∀ m a, request(m, a) ∧ ¬ eventuallyOwed(m, a) ⇒ neverOwed(m, a)
 
-  query obligations(at: Moment, who: Party, what?: Act, source?: Policy)  :- obliged(at, who, what, source)
-  query prohibitions(at: Moment, who: Party, what?: Act, source?: Policy) :- forbidden(at, who, what, source)
-  query permissions(at: Moment, who: Party, what?: Act)                   :- permitted(at, who, what)
-  query violations(at: Moment, who?: Party, what?: Act)                   :- violation(at, who, what)
-  query conflicts(at?: Moment, who?: Party, what?: Act)                   :- conflict(at, who, what)
-  query ideally(at: Moment, what?: Act)                                   :- holds(at, what)
-  query lapses(at?: Moment, what?: Act, by?: Event)                       :- lostBy(at, what, by)
-  query eventually(from: Moment, what?: Act)                              :- eventuallyOwed(from, what)
-  query never(from: Moment, what?: Act)                                   :- neverOwed(from, what)
+  -- WHAT A LAPSE RESTED ON: the obligation that held before the step, and its policy.
+  law lapsedUnder = ∀ m a e s, lostBy(m, a, e) ∧ obliged(m, "airline", a, s) ⇒ lapsed(m, a, e, s)
+
+  -- WHAT A BROKEN PROMISE BREAKS: the assistant's violation, and the policy that forbade it.
+  law brokenUnder = ∀ m a s, violation(m, "assistant", a) ∧ forbidden(m, "assistant", a, s) ⇒ broken(m, a, s)
+
+  query obligations(at: Moment, who: String, what?: String, source?: String)  :- obliged(at, who, what, source)
+  query prohibitions(at: Moment, who: String, what?: String, source?: String) :- forbidden(at, who, what, source)
+  query permissions(at: Moment, who: String, what?: String)                   :- permitted(at, who, what)
+  query violations(at: Moment, who?: String, what?: String)                   :- violation(at, who, what)
+  query conflicts(at?: Moment, who?: String, what?: String)                   :- conflict(at, who, what)
+  query ideally(at: Moment, what?: String)                                   :- holds(at, what)
+  query lapses(at?: Moment, what?: String, by?: String)                       :- lostBy(at, what, by)
+  query eventually(from: Moment, what?: String)                              :- eventuallyOwed(from, what)
+  query never(from: Moment, what?: String)                                   :- neverOwed(from, what)
   query flownAt(at?: Moment)                                              :- flown(at)
+  query lapsedNorms(at?: Moment, what?: String, by?: String, source?: String)  :- lapsed(at, what, by, source)
+  query breaches(at: Moment, what?: String, source?: String)              :- broken(at, what, source)
 }

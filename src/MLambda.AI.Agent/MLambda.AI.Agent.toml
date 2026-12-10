@@ -1,0 +1,45 @@
+# MLambda.AI.Agent -- BDI agents in `.ha` (agents/*.ha): belief, desire and intention as keywords, each agent lowered by
+# the Hilbert compiler to a theory its engine runs, and rules/Agency.hs the theory of what those words mean, whose
+# theorems (rules/Agency.hp) the prover judges as the sample runs. Nothing here acts: an agent says what it intends,
+# and the host reads it.
+#   aleph run --project <this folder> -- <thermostat|collector|cleaner|agency>
+# It asks and proves the way MLambda.AI.Logic does (its Asking and Proving), so it depends on it.
+[package]
+name    = "mlambda-ai-agent"
+version = "0.1.0"
+namespace = "MLambda.AI.Agent"
+
+[dependencies]
+mlambda-shin-runtime = "*"
+mlambda-grammar-hilbert = "*"
+mlambda-math-proof = "*"
+mlambda-math-theories = "*"
+mlambda-math-theories-kernel = "*"
+mlambda-ai-logic = { path = "../MLambda.AI.Logic" }
+
+# ONE AGENT A GENERATE: each agent its own engine, MLambda.AI.Agent.Agents.<Agent>Engine.
+[generate.thermostat]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/Thermostat.ha"
+namespace = "MLambda.AI.Agent.Agents"
+
+[generate.collector]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/Collector.ha"
+namespace = "MLambda.AI.Agent.Agents"
+
+[generate.cleaner]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/Cleaner.ha"
+namespace = "MLambda.AI.Agent.Agents"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/Agency.hp and .hs), carried in the package as MLambda.AI.Agent.Texts.texts.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Agent.Texts"
+binding   = "texts"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed = "*"
