@@ -1,0 +1,33 @@
+# MLambda.AI.Maths.Scenes.Gpu -- what the Linear sample (MLambda.AI.Maths, formulas/Linear.hb) computes, on the machine's
+# GPU through Fusion (Hilbert.Host), in Dream: a product as a contraction, the same contraction by its two names, and the
+# numeric solve of a linear system. The mock answers every graph with zeros, so these values are checked on the real
+# device, and the workspace's [ci] skip leaves this suite out of the runners. Every .dm under Scenes/ becomes
+# AI.Maths.Gpu.Suites.<Stem> before each build:
+#   aleph test --gpu --project <absolute path to this folder>
+[package]
+name    = "mlambda-ai-maths-scenes-gpu"
+version = "0.1.0"
+namespace = "MLambda.AI.Maths.Scenes.Gpu"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime  = "*"
+mlambda-hilbert-tensor = "*"
+mlambda-hilbert-host   = "*"
+mlambda-ai-maths       = { path = "../../src/MLambda.AI.Maths" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Maths.Gpu.Suites"
+
+# Its tests need the machine's GPU: a workspace's `aleph test` leaves them out (and CI), `aleph test --gpu` runs them.
+[test]
+gpu = true
+
+# A GPU suite runs as a program: glibc linked dynamically, so it can open the vendor drivers (libcuda, libvulkan).
+[platform.linux]
+link = "dynamic"
+
+[generators]
+mlambda-dream = "*"

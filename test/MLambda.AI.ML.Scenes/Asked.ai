@@ -1,0 +1,10 @@
+-- Asked -- what the scenes ask of Line.hb's formulas over plain numbers: the same `fn`s the GPU suite runs over tensors.
+import Prelude
+import Data.Float.RoundTrip
+import qualified MLambda.AI.ML.Formulas.Line as Line
+
+slopeOf :: Float -> Float -> String
+slopeOf rise run = showDouble (Line.slopeOf rise run)
+
+errorOf :: Float -> Float -> String
+errorOf predicted actual = showDouble (Line.errorOf predicted actual)

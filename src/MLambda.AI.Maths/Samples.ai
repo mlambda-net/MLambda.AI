@@ -1,0 +1,211 @@
+-- Samples -- the five Maths samples, each a type and its instance of Sample. IF A LINE HERE LOOKS LIKE MATHEMATICS, IT IS
+-- IN THE WRONG FILE: the formulas are formulas/*.hb (written as Aleph by the Hilbert compiler), every simplification,
+-- derivative, solution and search is Hilbert's CAS over the laws a file can see (Scopes.ai), and the proof is the kernel's
+-- (rules/Maths.hp). This hands a number or a term to them and prints what came back.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Float.RoundTrip
+import MLambda.Grammar.Hilbert.AST (Expr)
+import MLambda.Hilbert.Algebra.Compute
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import MLambda.Hilbert.Host (hostDeviceName)
+import qualified MLambda.AI.Maths.Formulas.Algebra as Algebra
+import qualified MLambda.AI.Maths.Unfolded.Unfolded as Unfolded
+import qualified MLambda.AI.Maths.Formulas.Calculus as Calculus
+import qualified MLambda.AI.Maths.Formulas.Linear as Linear
+import MLambda.AI.Maths.Scopes
+import MLambda.AI.Logic.Proving
+import MLambda.Math.Proof.Prover
+import qualified MLambda.AI.Maths.Texts as Texts
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+-- The `.hp` and `.hs` texts this package carries, which the prover reads as a sample runs.
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+data AlgebraSample = AlgebraSample
+data CalculusSample = CalculusSample
+data SolveSample = SolveSample
+data LinearSample = LinearSample
+data ProofSample = ProofSample
+
+-- ── what the CAS answers, as text ────────────────────────────────────────────────────────────────────────────
+
+-- The term simplified by a file's laws, and the laws that fired: `x   by [unit, zero]`.
+simplifiedBy :: String -> String -> String
+simplifiedBy file term = tracedText (casSimplifyTraced (scopeOf library file) (casExpr term))
+
+-- The derivative by a file's laws, as a term; and the laws that took it.
+derivedBy :: String -> String -> String -> Either String (Expr, [String])
+derivedBy file term variable = casDerivateTraced (scopeOf library file) (casExpr term) variable
+
+tracedText :: Either String (Expr, [String]) -> String
+tracedText answer = case answer of
+  Right (e, steps) -> S.concatStr [casPrinted e, "   by [", S.join ", " steps, "]"]
+  Left why -> why
+
+termOf :: Either String (Expr, [String]) -> String
+termOf answer = case answer of
+  Right (e, steps) -> casPrinted e
+  Left why -> why
+
+stepsOf :: Either String (Expr, [String]) -> String
+stepsOf answer = case answer of
+  Right (e, steps) -> S.concatStr ["by [", S.join ", " steps, "]"]
+  Left why -> why
+
+-- The equation solved for the variable by a file's laws: `x = 2`, or the closest equation the search reached.
+solvedBy :: String -> String -> String -> String
+solvedBy file equation variable = casSolutionText (casSolve (scopeOf library file) (casExpr equation) variable)
+
+-- ── Algebra: the laws are the knowledge, and they say which one acted ───────────────────────────────────────
+
+instance Sample AlgebraSample where
+  sampleName s = "algebra"
+  summary s = "the laws are the knowledge, and they say which one acted"
+  shown s =
+    [ "sin(x)² + cos(x)² — and what the build did with it.", ""
+    , strcat "  energy(0.009)            " (showDouble (Algebra.energy 0.009))
+    , strcat "  the same sum, computed   " (showDouble (Unfolded.computed 0.009)), ""
+    , "Those are different numbers. `pythagorean` removed the sine and the cosine while"
+    , "this project was building, so the first one is a literal the function returns —"
+    , "not a rounding of the second.", ""
+    , "And the same laws, called at run time instead:", ""
+    , strcat "  Algebra.hb says    x · 1 + 0  ↦  " (simplifiedBy "Algebra" "x · 1 + 0")
+    , strcat "  OneLaw.hb says     x · 1 + 0  ↦  " (simplifiedBy "OneLaw" "x · 1 + 0"), ""
+    , "Two files in one package, two different answers. OneLaw.hb opens nothing and"
+    , "declares one law, so its CAS can remove the `· 1` and not the `+ 0`. The answer"
+    , "arrived with the reason, which is the only reason to trust it." ]
+
+-- ── Calculus: a derivative taken before you ran anything — and one that was not ─────────────────────────────
+
+instance Sample CalculusSample where
+  sampleName s = "calculus"
+  summary s = "a derivative taken before you ran anything — and one that was not"
+  shown s =
+    let derivative = derivedBy "Calculus" "sin(x²)" "x" in
+    [ "∂ x² / ∂ x, taken while this project was building.", ""
+    , strcat "  slope(3)    " (showDouble (Calculus.slope 3.0))
+    , strcat "  chain(3)    " (showDouble (Calculus.chain 3.0)), ""
+    , "The generated Aleph for `slope` is `2 · x`. There is no derivative in it, and no"
+    , "differentiation happened just now.", ""
+    , "The same laws, at run time:", ""
+    , strcat "  ∂ sin(x²) / ∂ x  ↦  " (termOf derivative)
+    , strcat "                       " (stepsOf derivative), ""
+    , strcat "  ∂ tan(x) / ∂ x   ↦  " (termOf (derivedBy "Calculus" "tan(x)" "x"))
+    , "                       no law names tan, so the ∂ is still there.", ""
+    , "Calculus.hb declares `tangent` for exactly that derivative. Look for it in the"
+    , "generated module and it is not there — a doorway that still holds a derivative is"
+    , "not emitted, and the build says nothing at all. The CAS above is the kinder of"
+    , "the two: it hands back what it could not finish." ]
+
+-- ── Solve: what the CAS refuses to guess, and the two laws that end the refusal ─────────────────────────────
+
+instance Sample SolveSample where
+  sampleName s = "solve"
+  summary s = "what the CAS refuses to guess, and the two laws that end the refusal"
+  shown s =
+    [ "2 · x + 3 = 7 — asked of two files.", ""
+    , strcat "  Algebra.hb   " (solvedBy "Algebra" "2 · x + 3 = 7" "x")
+    , strcat "  Solve.hb     " (solvedBy "Solve" "2 · x + 3 = 7" "x"), ""
+    , "Algebra.hb has fifteen laws and cannot do it. Every one of them is a term law,"
+    , "which moves a sub-term; isolating x means moving the equation. Solve.hb declares"
+    , "two laws with ⇔ and that is the whole difference:", ""
+    , "    law sub_add = a + b = c ⇔ a = c − b"
+    , "    law div_mul = a · b = c ⇔ b = c / a", ""
+    , "No prelude ships them. Transposition needs what you divide by to be non-zero, and"
+    , "a rewrite rule cannot check that — so the assumption is yours to declare, in the"
+    , "file that leans on it. The refusal was the honest answer." ]
+
+-- ── Linear: one contraction underneath, and two words spelled solve ─────────────────────────────────────────
+
+-- A 2×2 matrix as the sample prints it: `[a b; c d]`.
+matrixText :: T.Tensor -> String
+matrixText t = case T.valuesOf t of
+  a : b : c : d : rest -> S.concatStr ["[", showDouble a, " ", showDouble b, "; ", showDouble c, " ", showDouble d, "]"]
+  other -> S.concatStr ["[", S.join " " (L.map showDouble other), "]"]
+
+-- A vector as the sample prints it, each value to six places at most: `[2 3]`.
+vectorText :: T.Tensor -> String
+vectorText t = S.concatStr ["[", S.join " " (L.map (\v -> trimmed (showFixed 6 v)) (T.valuesOf t)), "]"]
+
+-- A fixed-point figure without its trailing zeros, nor its point when nothing follows it.
+trimmed :: String -> String
+trimmed text = case S.indexOf "." text >= 0 of
+  False -> text
+  True -> pointless (zeroless text)
+
+zeroless :: String -> String
+zeroless text = case S.endsWith "0" text of
+  True -> zeroless (S.take (S.length text - 1) text)
+  False -> text
+
+pointless :: String -> String
+pointless text = case S.endsWith "." text of
+  True -> S.take (S.length text - 1) text
+  False -> text
+
+square :: T.Tensor
+square = T.tensorOf [2, 2] [1.0, 2.0, 3.0, 4.0]
+
+diagonal :: T.Tensor
+diagonal = T.tensorOf [2, 2] [2.0, 0.0, 0.0, 3.0]
+
+rhs :: T.Tensor
+rhs = T.tensorOf [2] [4.0, 9.0]
+
+instance Sample LinearSample where
+  sampleName s = "linear"
+  summary s = "one contraction underneath, and two words spelled solve"
+  shown s =
+    [ strcat "[1 2; 3 4] squared, by two names for one contraction, on " (hostDeviceName ()), ""
+    , strcat "  mul(a, a)                      " (matrixText (Linear.product square square))
+    , strcat "  einsum(\"ij,jk->ik\", a, a)      " (matrixText (Linear.contracted square square)), ""
+    , "`mul` IS that einsum — the prelude defines it that way and a `def` is inlined, so"
+    , "the two doorways compile to the same arithmetic. Transpose, dot and outer are the"
+    , "same contraction with different indices.", ""
+    , "And two different things are called solve:", ""
+    , S.concatStr ["  solve(a, b)   here, numeric      x = ", vectorText (Linear.solved diagonal rhs), "   conjugate gradient"]
+    , S.concatStr ["  casSolve      in Solve.hb        ", solvedBy "Solve" "2 · x + 3 = 7" "x", "          rewriting, by ⇔ laws"], ""
+    , "One takes numbers and returns numbers. The other takes an equation and returns an"
+    , "expression. They share a word and nothing else." ]
+
+-- ── Proof: three grades of certainty, and the rule the CAS spent ───────────────────────────────────────────
+
+-- The search's theorem, and what the proof checker says of it.
+searchedAndChecked :: (String, String)
+searchedAndChecked = case casDemonstrate (scopeOf library "Algebra") (casTheorem "theorem t : x · 1 + 0 = x") of
+  CasDemonstrated steps theorem -> (casDemonstrationText (CasDemonstrated steps theorem), casVerdictText (casProof (scopeOf library "Algebra") theorem))
+  CasNotFound l r -> (casDemonstrationText (CasNotFound l r), "(nothing found to check)")
+
+-- What the kernel made of one theorem of Maths.hp.
+kernelSays :: String -> String
+kernelSays name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf "Maths") of
+  Just j -> judgedStatus j
+  Nothing -> strcat name " is not in Maths.hp"
+
+instance Sample ProofSample where
+  sampleName s = "proof"
+  summary s = "three grades of certainty, and the rule the CAS spent"
+  shown s =
+    let gradient = derivedBy "Calculus" "(w · x − y)²" "w" in
+    [ "Three grades of certainty, weakest first.", ""
+    , strcat "  Demonstrate   searched, and found    " (fst' searchedAndChecked)
+    , strcat "  Proof         checked those steps    " (snd' searchedAndChecked)
+    , strcat "  the .hp       checked by the kernel  " (kernelSays "deriv_of_x_squared"), ""
+    , "The first may fail to find anything — the search is bounded, on purpose, so it"
+    , "always comes back. The second only checks what you hand it. The third is the"
+    , "kernel's: `deriv_of_x_squared` is the L2 derivative of x², proved from the product"
+    , "rule as this runs, and a break in it is a failed theorem.", ""
+    , "And the reason a mathematics section belongs beside the AI ones:", ""
+    , "  Perceptron.hb's loss, for one linear unit    (w · x − y)²"
+    , strcat "  ∂ of it in w, by the same thirteen laws      " (termOf gradient)
+    , strcat "                                              " (stepsOf gradient), ""
+    , "That is the update the ML subject writes by hand. Nobody derived it there; it was"
+    , "stated. Here it is derived, and a scene fails if the two ever stop agreeing." ]

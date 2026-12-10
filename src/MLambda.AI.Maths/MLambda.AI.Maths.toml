@@ -1,0 +1,63 @@
+# MLambda.AI.Maths -- mathematics as the laws that do it: formulas in formulas/*.hb that the native Hilbert compiler
+# writes as Aleph, a CAS (MLambda.Hilbert.Algebra) built from the very laws each file declares or opens, and a `.hp`
+# proof (rules/Maths.hp) of the rule the CAS spends, judged by the prover as the sample runs.
+#   aleph run --project <this folder> -- <algebra|calculus|solve|linear|proof>
+[package]
+name    = "mlambda-ai-maths"
+version = "0.1.0"
+namespace = "MLambda.AI.Maths"
+
+[dependencies]
+mlambda-hilbert-runtime = "*"
+mlambda-hilbert-algebra = "*"
+mlambda-grammar-hilbert = "*"
+mlambda-math-proof = "*"
+mlambda-math-theories = "*"
+mlambda-math-theories-kernel = "*"
+mlambda-hilbert-host = "*"
+mlambda-hilbert-tensor = "*"
+mlambda-ai-logic = { path = "../MLambda.AI.Logic" }
+
+# The formulas, each file its module MLambda.AI.Maths.Formulas.<File>.
+[generate.formulas]
+generator = "mlambda-hilbert-compiler"
+input     = "formulas"
+namespace = "MLambda.AI.Maths.Formulas"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+# The same sum as `energy`, in a library of its own that opens nothing, so no law folds it: MLambda.AI.Maths.Unfolded.Unfolded.
+[generate.unfolded]
+generator = "mlambda-hilbert-compiler"
+input     = "unfolded"
+namespace = "MLambda.AI.Maths.Unfolded"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+# THE TEXTS READ AS THE SAMPLE RUNS: the formulas (each file's CAS is built from its own laws) and Maths.hp / Maths.hs.
+[generate.formulaTexts]
+generator = "mlambda-hilbert-embed"
+input     = "formulas"
+module    = "MLambda.AI.Maths.FormulaTexts"
+binding   = "texts"
+
+# The preludes a formula file opens, as the compiler reads them: a file's CAS is its own laws and its preludes' laws.
+[generate.preludes]
+generator = "mlambda-hilbert-embed"
+input     = "@mlambda-hilbert-compiler/Prelude"
+module    = "MLambda.AI.Maths.PreludeTexts"
+binding   = "texts"
+
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Maths.Texts"
+binding   = "texts"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed = "*"
+
+# THE LINEAR SAMPLE COMPUTES ON THE GPU, through Fusion (Hilbert.Host). On Linux the program is linked against the
+# system's glibc, so Fusion can open the vendor's driver (libcuda, libvulkan) as it runs; a static musl program, or
+# `aleph run` (the JIT, in the compiler's own musl process), cannot, and then Tensor finds no GPU. Build it, then run it.
+[platform.linux]
+link = "dynamic"

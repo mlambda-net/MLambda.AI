@@ -1,0 +1,22 @@
+# MLambda.AI.ML.Scenes -- the tests of the ML samples (MLambda.AI.ML) that need no device, in Dream: Line.hb's formulas
+# over plain numbers. Everything over tensors (the fit, the networks, the votes) computes on the GPU and is
+# MLambda.AI.ML.Scenes.Gpu's. Every .dm under Scenes/ becomes AI.ML.Suites.<Stem> before each build.
+#   aleph test --project <absolute path to this folder>
+[package]
+name    = "mlambda-ai-ml-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.ML.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime   = "*"
+mlambda-hilbert-runtime = "*"
+mlambda-ai-ml           = { path = "../../src/MLambda.AI.ML" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.ML.Suites"
+
+[generators]
+mlambda-dream = "*"

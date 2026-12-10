@@ -14,3 +14,8 @@ __pycache__/
 
 # Written by CI from the tags (Genesis dotnet.yml); never committed.
 eng/version.g.props
+aleph.local.toml
+
+# Local scratch and the lock a build writes; never committed.
+.local/
+aleph.lock

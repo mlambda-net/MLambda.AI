@@ -1,0 +1,75 @@
+-- Proving -- the theorems of a sample's `.hp`, judged as the sample runs: the prover (MLambda.Math.Proof) elaborates each
+-- script into a term and the micro-kernel decides it. NOT A VERDICT THE BUILD WROTE: the `.hp` and the `.hs` it opens are
+-- carried in the package (its Texts module, embedded from rules/) and judged here, now.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import MLambda.Grammar.Hilbert.AST
+import qualified MLambda.Grammar.Hilbert.HilbertProofParser as ProofParser
+import qualified MLambda.Grammar.Hilbert.HilbertShinParser as ShinParser
+import MLambda.Math.Proof.Prover
+
+-- The texts a package carries: each file's name (`Animals.hp`) and what it says.
+data Shelf = Shelf [(String, String)]
+
+-- What judges claims from texts: a file's theorems, and a claim attempted under the axioms given.
+trait Judges j where
+  theorems :: j -> String -> [Judged]
+  attempted :: j -> String -> String -> String -> [String] -> Judged
+
+instance Judges Shelf where
+  theorems shelf name = case textNamed shelf (strcat name ".hp") of
+    Nothing -> [faulted (S.concatStr [name, ".hp is not in the package"])]
+    Just proof -> judgedAgainst (strcat name ".hp") proof (L.map (\f -> theoryDocument shelf f) (opened proof))
+  attempted shelf theory axioms claim steps = case judgedAgainst "Attempt.hp" (attemptText theory axioms claim steps) [theoryDocument shelf (strcat theory ".hs")] of
+    [j] -> j
+    others -> faulted (S.join "; " (L.map judgedDetail others))
+
+-- A claim as a `.hp` of its own: the theory opened, only the axioms given, and the steps of its script.
+attemptText :: String -> String -> String -> [String] -> String
+attemptText theory axioms claim steps = S.join "\n" (L.concat
+  [ [strcat "open " theory, S.concatStr ["axioms [", axioms, "]"], "", strcat "theorem attempt : " claim, "proof"]
+  , L.map (\s -> strcat "  " s) steps
+  , ["qed", ""] ])
+
+judgedAgainst :: String -> String -> [Document] -> [Judged]
+judgedAgainst file proof theories =
+  let document = ProofParser.parse proof file in
+  case L.concatMap faultsOf (document : theories) of
+    [] -> judgeAll Prover document theories
+    faults -> [faulted (S.join "; " faults)]
+
+-- The theories a proof opens: `open Families` is Families.hs, beside it.
+opened :: String -> [String]
+opened proof = L.map (\l -> strcat (S.trim (S.drop 5 l)) ".hs") (L.filter (\l -> S.startsWith "open " l) (S.lines proof))
+
+theoryDocument :: Shelf -> String -> Document
+theoryDocument shelf file = ShinParser.parse (fromMaybe "" (textNamed shelf file)) file
+
+textNamed :: Shelf -> String -> Maybe String
+textNamed shelf file = case shelf of
+  Shelf texts -> case L.find (\t -> strEq (fst' t) file) texts of
+    Just t -> Just (snd' t)
+    Nothing -> Nothing
+
+faultsOf :: Document -> [String]
+faultsOf d = case d of
+  Document name decls faults -> L.map (\f -> faultShown name f) faults
+
+faultShown :: String -> Fault -> String
+faultShown name f = case f of
+  Fault line detail -> S.concatStr [name, "(", showInt line, "): ", detail]
+
+-- A verdict as a sample prints it: the status in a column of 8, then the theorem's name.
+verdictLine :: Judged -> String
+verdictLine j = S.concatStr ["  ", padTo 8 (judgedStatus j), " ", judgedName j]
+
+padTo :: Int -> String -> String
+padTo width text = case S.length text >= width of
+  True -> text
+  False -> padTo width (strcat text " ")
+
+-- The block every sample ends with.
+verdicts :: Judges j => j -> String -> [String]
+verdicts shelf name = L.append ["", S.concatStr ["And the theorems (", name, ") -- proved by the kernel as this runs:"]] (L.map verdictLine (theorems shelf name))

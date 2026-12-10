@@ -1,0 +1,23 @@
+# MLambda.AI.Minds.Scenes -- every test of the Minds samples (MLambda.AI.Minds), in Dream: what each engine derives from
+# the sample's rows (and from rows learned later), every theorem of each `.hp` judged by the prover as the scene runs, and
+# the claims these logics must NOT prove, attempted and refused. Every .dm under Scenes/ becomes AI.Minds.Suites.<Stem>
+# before each build.
+#   aleph test --project <absolute path to this folder>
+[package]
+name    = "mlambda-ai-minds-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Minds.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime = "*"
+mlambda-ai-logic      = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-minds      = { path = "../../src/MLambda.AI.Minds" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Minds.Suites"
+
+[generators]
+mlambda-dream = "*"

@@ -1,0 +1,50 @@
+-- Main -- runs one Minds sample by name and prints what happened; with no name, lists them.
+--   aleph run --project <this folder> -- <traffic|duty|knowledge|mind|deadlines>
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified System.Env as Env
+import MLambda.AI.Minds.Samples
+
+main :: Int
+main = case Env.getArgs () of
+  [] -> printed 0 listing
+  name : rest -> case sampleNamed (S.toLower name) of
+    Just lines -> printed 0 lines
+    Nothing -> printed 1 [S.concatStr ["There is no sample called '", name, "'. Run with no arguments for the list."]]
+
+-- The sample a name asks for, as the lines it prints.
+sampleNamed :: String -> Maybe [String]
+sampleNamed name = case name of
+  "traffic" -> Just (shown Traffic)
+  "duty" -> Just (shown Duty)
+  "knowledge" -> Just (shown Knowledge)
+  "mind" -> Just (shown Mind)
+  "deadlines" -> Just (shown Deadlines)
+  _ -> Nothing
+
+listing :: [String]
+listing = L.append ["MLambda.AI.Minds — pass a sample name:", ""]
+  [ entry Traffic, entry Duty, entry Knowledge, entry Mind, entry Deadlines ]
+
+entry :: Sample s => s -> String
+entry s = S.concatStr ["  ", padName (sampleName s), summary s]
+
+padName :: String -> String
+padName name = case S.length name >= 11 of
+  True -> name
+  False -> padName (strcat name " ")
+
+-- The lines printed, then the code the process ends with.
+printed :: Int -> [String] -> Int
+printed code lines = case L.foldl (\n l -> said n l) 0 lines of
+  _ -> endedWith code
+
+said :: Int -> String -> Int
+said n line = case putStrLn line of
+  _ -> n + 1
+
+endedWith :: Int -> Int
+endedWith code = case code of
+  0 -> 0
+  _ -> exitWith code

@@ -1,0 +1,33 @@
+-- Asked -- what the GPU scenes ask of the Linear sample: a matrix product by its two names, and the numeric solve, each
+-- computed by Hilbert.Tensor on the device and printed as the sample prints it.
+import Prelude
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.Maths.Formulas.Linear as Linear
+import MLambda.AI.Maths.Samples (matrixText, vectorText)
+
+-- A 2×2 matrix from its four entries, row by row.
+matrix :: Float -> Float -> Float -> Float -> T.Tensor
+matrix a b c d = T.tensorOf [2, 2] [a, b, c, d]
+
+small :: T.Tensor
+small = matrix 1.0 2.0 3.0 4.0
+
+identity :: T.Tensor
+identity = matrix 1.0 0.0 0.0 1.0
+
+-- `mul(a, b)`, the prelude's name for the contraction.
+multiplied :: String -> String
+multiplied which = case which of
+  "small by identity" -> matrixText (Linear.product small identity)
+  "small by small" -> matrixText (Linear.product small small)
+  other -> strcat "there is no pair called " other
+
+-- `einsum("ij,jk->ik", a, b)`, the contraction spelled out.
+contracted :: String -> String
+contracted which = case which of
+  "small by small" -> matrixText (Linear.contracted small small)
+  other -> strcat "there is no pair called " other
+
+-- `solve(a, b)` for 2x = 4, 3y = 9: conjugate gradient, to six places.
+solvedDiagonal :: String -> String
+solvedDiagonal system = vectorText (Linear.solved (matrix 2.0 0.0 0.0 3.0) (T.tensorOf [2] [4.0, 9.0]))
