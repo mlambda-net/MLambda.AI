@@ -1,0 +1,11 @@
+# MLambda.AI -- this repository's workspace: samples of AI written in the Hilbert language family (logic, agents, machine
+# learning, reinforcement learning, minds, mathematics, an actuarial verdict, an airline desk), each a native Aleph package
+# under src/ that compiles its Hilbert sources and runs them, its Dream scenes under test/.
+[workspace]
+family = "git@github.com:mlambda-net/MLambda.Genesis.git"
+kind = "library"
+
+# MLambda.AI.Maths.Scenes.Gpu and MLambda.AI.ML.Scenes.Gpu hold what the samples compute over tensors, on the machine's GPU through Fusion (Hilbert.Host):
+# a CPU runner has no device, so CI leaves them out; each is built with `aleph build --test` and run by hand.
+[ci]
+skip = "MLambda.AI.Maths.Scenes.Gpu MLambda.AI.ML.Scenes.Gpu"

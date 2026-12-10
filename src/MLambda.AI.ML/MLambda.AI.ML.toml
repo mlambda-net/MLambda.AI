@@ -1,0 +1,31 @@
+# MLambda.AI.ML -- machine learning as `.hb` formulas and models over tensors (formulas/*.hb), written as Aleph by the
+# native Hilbert compiler: a line fitted by least squares, a two-layer network that learns XOR, the same network as a
+# classifier, and the models that do not train (k-nearest neighbours, nearest centroid). Every tensor is computed by
+# Hilbert.Tensor on the machine's GPU, through Fusion (Hilbert.Host); this package only builds fixtures and prints.
+#   aleph build --project <this folder> -o <program>; <program> <line|perceptron|classifier|nearest>
+[package]
+name    = "mlambda-ai-ml"
+version = "0.1.0"
+namespace = "MLambda.AI.ML"
+
+[dependencies]
+mlambda-hilbert-runtime = "*"
+mlambda-hilbert-host    = "*"
+mlambda-hilbert-tensor  = "*"
+mlambda-hilbert-tensor-runtime = "*"
+
+# The formulas and models, each file its module MLambda.AI.ML.Formulas.<File>.
+[generate.formulas]
+generator = "mlambda-hilbert-compiler"
+input     = "formulas"
+namespace = "MLambda.AI.ML.Formulas"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+
+# EVERY SAMPLE COMPUTES ON THE GPU, through Fusion (Hilbert.Host). On Linux the program is linked against the system's
+# glibc, so Fusion can open the vendor's driver (libcuda, libvulkan) as it runs; a static musl program, or `aleph run`
+# (the JIT, in the compiler's own musl process), cannot. Build it, then run it.
+[platform.linux]
+link = "dynamic"

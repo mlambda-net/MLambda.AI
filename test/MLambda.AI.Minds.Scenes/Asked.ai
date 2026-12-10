@@ -1,0 +1,78 @@
+-- Asked -- what the scenes ask of the Minds samples, each answer a string: a sample's engine asked a query (after more
+-- rows, when a scene tells it something later), the status of a theorem the prover judges as the scene runs, and a claim
+-- attempted under only the axioms a scene allows.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import MLambda.AI.Minds.Samples
+
+-- The engine of a sample, told its rows and settled.
+sampleEngine :: String -> Either String E.Engine
+sampleEngine name = case name of
+  "Traffic" -> Right light
+  "Duty" -> Right office
+  "Knowledge" -> Right door
+  "Mind" -> Right kitchen
+  "Deadlines" -> Right week
+  _ -> Left (strcat "there is no sample called " name)
+
+-- The sample's engine told more rows (`;` between them), then settled again.
+toldLater :: String -> String -> Either String E.Engine
+toldLater name later = case sampleEngine name of
+  Left why -> Left why
+  Right engine -> Right (E.assertBatch engine (rowsWritten later))
+
+-- The values the unknown takes when the query is asked with its inputs (`;` between them).
+ask :: String -> String -> String -> String -> String
+ask name query inputs unknown = askAfter name "" query inputs unknown
+
+askAfter :: String -> String -> String -> String -> String -> String
+askAfter name later query inputs unknown = case toldLater name later of
+  Left why -> why
+  Right engine -> listed (answered engine query (written inputs) unknown)
+
+-- Every answer of a query with several unknowns (`;` between them), each `a b`, the answers `;`-separated.
+rows :: String -> String -> String -> String -> String
+rows name query inputs unknowns = rowsAfter name "" query inputs unknowns
+
+rowsAfter :: String -> String -> String -> String -> String -> String
+rowsAfter name later query inputs unknowns = case toldLater name later of
+  Left why -> why
+  Right engine -> case rowsAnswered engine query (written inputs) (written unknowns) of
+    [] -> "(nothing)"
+    found -> S.join "; " found
+
+-- Whether a query with every input given holds: "yes" or "no".
+holds :: String -> String -> String -> String
+holds name query inputs = case sampleEngine name of
+  Left why -> why
+  Right engine -> case holdsAsked engine query (written inputs) of
+    True -> "yes"
+    False -> "no"
+
+written :: String -> [String]
+written text = L.filter (\v -> not (S.isEmpty v)) (L.map S.trim (S.splitOnChar 59 text))
+
+-- What the prover made of one claim of <file>.hp, and why when it is not proved.
+status :: String -> String -> String
+status file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> verdictOf j
+
+-- Every claim of <file>.hp, in its order: so a theorem added to the file is a scene nobody has written yet.
+claims :: String -> String
+claims file = S.join ", " (L.map judgedName (theorems shelf file))
+
+-- A claim attempted against the sample's own <theory>.hs, under only the axioms given; its script's steps `;`-separated.
+-- A `.hp` can only say what proves: that belief is not factive is the ABSENCE of a proof, so it is asked here.
+attempt :: String -> String -> String -> String -> String
+attempt theory axioms claim script = verdictOf (attempted shelf theory axioms claim (written script))
+
+verdictOf :: Judged -> String
+verdictOf j = case strEq (judgedStatus j) "Proved" of
+  True -> "Proved"
+  False -> S.concatStr [judgedStatus j, ": ", judgedDetail j]

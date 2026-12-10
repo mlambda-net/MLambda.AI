@@ -1,0 +1,243 @@
+-- Samples -- the five Minds samples, each a type and its instance of Sample: what it tells an engine, what it asks, and
+-- the theorems the kernel proves as it runs. EVERY CLAIM PRINTED IS HILBERT'S: nothing here decides that alice is
+-- mistaken or that ben breached knowingly -- the theories in rules/ say what follows and their engines work it out.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.AI.Minds.Theories.TrafficEngine as Light
+import qualified MLambda.AI.Minds.Theories.DutyEngine as Rules
+import qualified MLambda.AI.Minds.Theories.KnowledgeEngine as Door
+import qualified MLambda.AI.Minds.Theories.MindEngine as Kitchen
+import qualified MLambda.AI.Minds.Theories.DeadlinesEngine as Office
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Minds.Texts as Texts
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+-- The `.hp` and `.hs` texts this package carries, which the prover reads as a sample runs.
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+data Traffic = Traffic
+data Duty = Duty
+data Knowledge = Knowledge
+data Mind = Mind
+data Deadlines = Deadlines
+
+-- ── Traffic: time -- now, next, eventually, always, until ─────────────────────────────────────────────────────────
+
+-- The light's run, a colour a moment: m0 to m5.
+colours :: [String]
+colours = ["red", "red", "green", "green", "amber", "red"]
+
+moments :: [String]
+moments = L.map (\i -> strcat "m" (showInt i)) (L.rangeFromTo 0 (L.length colours - 1))
+
+-- The rows of the run: its colours, its moments, each moment's next, and what each shows.
+runRows :: [Kb.Fact]
+runRows = L.concat
+  [ [row "Colour" ["red"], row "Colour" ["green"], row "Colour" ["amber"]]
+  , L.map (\m -> row "Moment" [m]) moments
+  , L.map (\p -> row "Next" [fst' p, snd' p]) (L.zip moments (L.drop 1 moments))
+  , L.map (\p -> row "Shows" [fst' p, snd' p]) (L.zip moments colours) ]
+
+light :: E.Engine
+light = told Light.shinModule runRows
+
+eventuallyShows :: E.Engine -> String -> [String]
+eventuallyShows engine from = answered engine "eventually_shows" [from] "c"
+
+alwaysShows :: E.Engine -> String -> [String]
+alwaysShows engine from = answered engine "always_shows" [from] "c"
+
+waitsUntil :: E.Engine -> String -> String -> String -> Bool
+waitsUntil engine from a b = holdsAsked engine "waits_until" [from, a, b]
+
+instance Sample Traffic where
+  sampleName s = "traffic"
+  summary s = "time: now, next, eventually, always, until"
+  shown s = L.concat
+    [ [ strcat "A light's run, m0 to m5: " (S.join ", " colours), "" ]
+    , [ strcat "  F  from m0, eventually shows:  " (listed (eventuallyShows light "m0"))
+      , strcat "  F  from m4, eventually shows:  " (listed (eventuallyShows light "m4"))
+      , strcat "  G  from m0, always shows:      " (listed (alwaysShows light "m0"))
+      , strcat "  G  from m5, always shows:      " (listed (alwaysShows light "m5"))
+      , strcat "  U  from m0, red until green:   " (yesOrNo (waitsUntil light "m0" "red" "green"))
+      , strcat "  U  from m2, green until red:   " (yesOrNo (waitsUntil light "m2" "green" "red")) ]
+    , verdicts shelf "Traffic" ]
+
+yesOrNo :: Bool -> String
+yesOrNo b = case b of
+  True -> "True"
+  False -> "False"
+
+-- ── Duty: what ought to be, and why an obligation does not make itself true ───────────────────────────────────────
+
+officeRows :: [Kb.Fact]
+officeRows =
+  [ row "Person" ["ana"], row "Person" ["ben"]
+  , row "Act" ["lock_up"], row "Act" ["smoke"], row "Act" ["sweep"]
+  , row "Plays" ["ana", "keyholder"], row "Plays" ["ana", "staff"], row "Plays" ["ben", "staff"]
+  , row "Obliges" ["keyholder", "lock_up"]
+  , row "Forbids" ["staff", "smoke"] ]
+
+office :: E.Engine
+office = told Rules.shinModule officeRows
+
+obligations :: E.Engine -> String -> [String]
+obligations engine who = answered engine "obligations" [who] "what"
+
+permissions :: E.Engine -> String -> [String]
+permissions engine who = answered engine "permissions" [who] "what"
+
+-- Each violation as `who what`.
+violations :: E.Engine -> [String]
+violations engine = rowsAnswered engine "violations" [] ["who", "what"]
+
+unmetLine :: String -> String
+unmetLine violation = case S.splitOnChar 32 violation of
+  who : what : rest -> S.concatStr [who, " has not done ", what]
+  _ -> violation
+
+instance Sample Duty where
+  sampleName s = "duty"
+  summary s = "what ought to be, and why an obligation does not make itself true"
+  shown s = L.concat
+    [ [ "An office: ana is the keyholder and staff, ben is staff.", "Keyholders must lock up. Staff may not smoke.", "" ]
+    , [ strcat "  ana must:      " (listed (obligations office "ana"))
+      , strcat "  ben may:       " (listed (permissions office "ben"))
+      , strcat "  unmet:         " (unmet (L.map unmetLine (violations office)))
+      , "  An obligation says what ought to be. It does not make it so." ]
+    , verdicts shelf "Duty" ]
+
+unmet :: [String] -> String
+unmet lines = case lines of
+  [] -> "(nothing)"
+  _ -> S.join "; " lines
+
+-- ── Knowledge: knowing is not believing -- S5 against KD45 ────────────────────────────────────────────────────────
+
+doorRows :: [Kb.Fact]
+doorRows =
+  [ row "World" ["home"], row "World" ["locked_home"]
+  , row "Agent" ["alice"], row "Agent" ["bob"]
+  , row "Prop" ["locked"], row "Prop" ["unlocked"]
+  , row "Holds" ["home", "unlocked"], row "Holds" ["locked_home", "locked"]
+  , row "Glimpse" ["alice", "home", "locked_home"]
+  , row "Guess" ["alice", "home", "locked_home"]
+  , row "Guess" ["bob", "home", "home"] ]
+
+door :: E.Engine
+door = told Door.shinModule doorRows
+
+-- What the agent believes, knows, or is mistaken about at a world: the attitude's query, asked of the agent there.
+attitude :: E.Engine -> String -> String -> String -> [String]
+attitude engine query who at = answered engine query [who, at] "p"
+
+doorLine :: String -> String
+doorLine who = S.concatStr
+  [ "  ", padded 6 who, "  ", padded 10 (listed (attitude door "believed" who "home"))
+  , "  ", padded 10 (listed (attitude door "known" who "home")), "  ", listed (attitude door "mistaken" who "home") ]
+
+instance Sample Knowledge where
+  sampleName s = "knowledge"
+  summary s = "knowing is not believing: S5 against KD45"
+  shown s = L.concat
+    [ [ "At home the door is unlocked. alice glanced and settled on 'locked';", "bob tried the handle.", "" ]
+    , [ "  agent   believes    knows       mistaken about", doorLine "alice", doorLine "bob", ""
+      , "  alice believes the door is locked and does not know it: what is known is true,"
+      , "  and it is not. Belief is KD45 and has no law that makes it true; knowledge is S5." ]
+    , verdicts shelf "Knowledge" ]
+
+-- ── Mind: belief, desire, intention and knowledge in one agent ────────────────────────────────────────────────────
+
+kitchenRows :: [Kb.Fact]
+kitchenRows =
+  [ row "Agent" ["robot"]
+  , row "World" ["now"], row "World" ["clean_cup"], row "World" ["tea"]
+  , row "Prop" ["kettle_on"], row "Prop" ["cup_clean"], row "Prop" ["tea_made"]
+  , row "Holds" ["now", "kettle_on"]
+  , row "Holds" ["clean_cup", "kettle_on"], row "Holds" ["clean_cup", "cup_clean"]
+  , row "Holds" ["tea", "kettle_on"], row "Holds" ["tea", "cup_clean"], row "Holds" ["tea", "tea_made"]
+  , row "Glimpse" ["robot", "now", "clean_cup"]
+  , row "Guess" ["robot", "now", "clean_cup"]
+  , row "Wish" ["robot", "now", "tea"]
+  , row "Plan" ["robot", "now", "clean_cup"] ]
+
+kitchen :: E.Engine
+kitchen = told Kitchen.shinModule kitchenRows
+
+-- One proposition's row of the table: whether the robot knows, believes, desires and intends it now.
+mindLine :: String -> String
+mindLine p = S.concatStr
+  [ "  ", padded 12 p, "  ", padded 5 (marked "known" p), "  ", padded 8 (marked "believed" p)
+  , "  ", padded 7 (marked "desired" p), "  ", marked "intended" p ]
+
+marked :: String -> String -> String
+marked query p = case L.any (\x -> strEq x p) (attitude kitchen query "robot" "now") of
+  True -> "yes"
+  False -> "-"
+
+instance Sample Mind where
+  sampleName s = "mind"
+  summary s = "belief, desire, intention and knowledge in one agent"
+  shown s = L.concat
+    [ [ "A kitchen robot. The kettle is on; the cup is dirty, but the robot could not see it."
+      , "It wants tea and has planned for a clean cup.", "" ]
+    , [ "  proposition   knows  believes  desires  intends", mindLine "kettle_on", mindLine "cup_clean", mindLine "tea_made", ""
+      , "  It believes the cup is clean and does not know it. It wants tea that is not made."
+      , "  It intends a clean cup, because every world it is committed to has one." ]
+    , verdicts shelf "Mind" ]
+
+-- ── Deadlines: duties over time, and who knew ─────────────────────────────────────────────────────────────────────
+
+calendarRows :: [Kb.Fact]
+calendarRows =
+  [ row "Moment" ["mon"], row "Moment" ["tue"], row "Moment" ["wed"], row "Moment" ["thu"]
+  , row "Next" ["mon", "tue"], row "Next" ["tue", "wed"], row "Next" ["wed", "thu"]
+  , row "Today" ["thu"] ]
+
+weekRows :: [Kb.Fact]
+weekRows = L.append calendarRows
+  [ row "Due" ["ana", "report", "tue"], row "Due" ["ben", "report", "tue"], row "Due" ["cy", "report", "wed"]
+  , row "Did" ["mon", "ana", "report"]
+  , row "Informed" ["ben", "report", "mon"]
+  , row "Did" ["thu", "cy", "report"] ]
+
+week :: E.Engine
+week = told Office.shinModule weekRows
+
+keptLine :: String -> String
+keptLine kept = case S.splitOnChar 32 kept of
+  who : what : by : rest -> S.concatStr ["  kept             ", who, " (", what, ", due ", by, ")"]
+  _ -> kept
+
+breachLine :: String -> String
+breachLine breach = case S.splitOnChar 32 breach of
+  who : what : rest -> S.concatStr ["  knowing breach   ", who, " (", what, ") -- he had been told"]
+  _ -> breach
+
+excusedLine :: String -> String
+excusedLine excused = case S.splitOnChar 32 excused of
+  who : what : rest -> S.concatStr ["  excused          ", who, " (", what, ") -- nobody told him"]
+  _ -> excused
+
+instance Sample Deadlines where
+  sampleName s = "deadlines"
+  summary s = "duties over time, and who knew"
+  shown s = L.concat
+    [ [ "Today is Thursday. ana's report was due Tuesday and she filed it Monday."
+      , "ben's was due Tuesday; he was told Monday and never filed."
+      , "cy's was due Wednesday; nobody told him, and he filed Thursday.", "" ]
+    , L.map keptLine (rowsAnswered week "kept" [] ["who", "what", "by"])
+    , L.map breachLine (rowsAnswered week "breaches_of" [] ["who", "what"])
+    , L.map excusedLine (rowsAnswered week "excused_of" [] ["who", "what"])
+    , [ "", "  ben and cy both missed their deadline. What separates the verdicts is what each knew." ]
+    , verdicts shelf "Deadlines" ]

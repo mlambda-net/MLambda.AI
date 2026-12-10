@@ -1,0 +1,57 @@
+-- Asked -- what the scenes ask of the logic samples, each answer a string: a theory's engine told rows and asked a query,
+-- and the status of a theorem the prover judges as the scene runs.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.AI.Logic.Theories.AnimalsEngine as Zoo
+import qualified MLambda.AI.Logic.Theories.FamiliesEngine as Kin
+import qualified MLambda.AI.Logic.Theories.ChainsEngine as Claims
+import qualified MLambda.AI.Logic.Theories.WorldsEngine as Frames
+import qualified MLambda.AI.Logic.Theories.SortsEngine as Kinds
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import MLambda.AI.Logic.Samples (shelf)
+
+-- The engine compiled from rules/<theory>.hs.
+theoryNamed :: String -> Either String E.Module
+theoryNamed name = case name of
+  "Animals" -> Right Zoo.shinModule
+  "Families" -> Right Kin.shinModule
+  "Chains" -> Right Claims.shinModule
+  "Worlds" -> Right Frames.shinModule
+  "Sorts" -> Right Kinds.shinModule
+  _ -> Left (strcat "no engine is compiled for " name)
+
+-- The theory told the rows, then asked the query with its inputs (`;` between them): the values the unknown takes.
+ask :: String -> String -> String -> String -> String -> String
+ask theory rows query inputs unknown = askAfter theory rows "" query inputs unknown
+
+-- The same, with more rows told after the engine settled on the first.
+askAfter :: String -> String -> String -> String -> String -> String -> String
+askAfter theory first later query inputs unknown = case theoryNamed theory of
+  Left why -> why
+  Right m -> listed (answered (E.assertBatch (told m (rowsWritten first)) (rowsWritten later)) query (inputsWritten inputs) unknown)
+
+inputsWritten :: String -> [String]
+inputsWritten text = L.filter (\v -> not (S.isEmpty v)) (L.map S.trim (S.splitOnChar 59 text))
+
+-- What the prover made of one claim of <file>.hp, and why when it is not proved.
+status :: String -> String -> String
+status file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> case strEq (judgedStatus j) "Proved" of
+    True -> "Proved"
+    False -> S.concatStr [judgedStatus j, ": ", judgedDetail j]
+
+-- Every claim of <file>.hp, in its order: so a theorem added to the file is a scene nobody has written yet.
+claims :: String -> String
+claims file = S.join ", " (L.map judgedName (theorems shelf file))
+
+-- What kind of claim the file calls it (theorem, lemma).
+kindOf :: String -> String -> String
+kindOf file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> case j of
+    Judged kind n s detail line axioms laws -> kind

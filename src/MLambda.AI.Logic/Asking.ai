@@ -1,0 +1,76 @@
+-- Asking -- the host's half of every sample: an engine told some rows, and the names a query binds read back in order.
+-- NOTHING HERE DECIDES. The theory says what follows and its engine works it out; this only writes rows and reads answers.
+import Prelude
+import qualified Data.List as L
+import qualified Data.Map as M
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as T
+import qualified MLambda.Shin.Runtime.Heads as H
+
+-- A row as a host writes it: the predicate as the engine names it (`KindOf`), and its values in order. The engine
+-- matches a row by position, so the fields are only numbered.
+row :: String -> [String] -> Kb.Fact
+row predicate values = Kb.Fact predicate (numbered 1 values)
+
+numbered :: Int -> [String] -> [(String, T.Term)]
+numbered n values = case values of
+  [] -> []
+  v : rest -> (strcat "a" (showInt n), T.text v) : numbered (n + 1) rest
+
+-- The theory's engine, told the rows and settled: every law has run to its fixpoint.
+told :: E.Module -> [Kb.Fact] -> E.Engine
+told theory rows = E.assertBatch (E.start theory E.defaultOptions) rows
+
+-- What the named query answers, given its inputs, as the values it binds to `unknown`: sorted, each once.
+answered :: E.Engine -> String -> [String] -> String -> [String]
+answered engine query inputs unknown =
+  sortedOnce (L.map (\b -> T.termText (H.bound b unknown)) (E.askNamed engine query (L.map T.text inputs)))
+
+-- What a query with several unknowns answers: each answer its values in the order the unknowns are named, one space
+-- between them (`ana lock_up`); sorted, each once.
+rowsAnswered :: E.Engine -> String -> [String] -> [String] -> [String]
+rowsAnswered engine query inputs unknowns =
+  sortedOnce (L.map (\b -> S.join " " (L.map (\u -> T.termText (H.bound b u)) unknowns)) (E.askNamed engine query (L.map T.text inputs)))
+
+-- Whether a query with every input given holds: it answers at least once.
+holdsAsked :: E.Engine -> String -> [String] -> Bool
+holdsAsked engine query inputs = not (L.null (E.askNamed engine query (L.map T.text inputs)))
+
+sortedOnce :: [String] -> [String]
+sortedOnce values = L.nubBy strEq (L.sortBy (\a b -> M.strCompare a b <= 0) values)
+
+-- An answer as a sample prints it: the question in a column of 42, then the values, or that there are none.
+answerLine :: String -> [String] -> String
+answerLine question values = S.concatStr ["  ", padded 42 question, " ", listed values]
+
+listed :: [String] -> String
+listed values = case values of
+  [] -> "(nothing)"
+  _ -> S.join ", " values
+
+padded :: Int -> String -> String
+padded width text = strcat text (spaces (width - S.length text))
+
+spaces :: Int -> String
+spaces n = case n <= 0 of
+  True -> ""
+  False -> strcat " " (spaces (n - 1))
+
+-- ── rows as text ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- Rows as a person writes them, `Thing(fluffy); KindOf(cat, animal)`: each a predicate and its values.
+rowsWritten :: String -> [Kb.Fact]
+rowsWritten text = L.map rowWritten (L.filter (\r -> not (S.isEmpty r)) (L.map S.trim (S.splitOnChar 59 text)))
+
+rowWritten :: String -> Kb.Fact
+rowWritten text = rowOpenedAt (S.indexOf "(" text) text
+
+rowOpenedAt :: Int -> String -> Kb.Fact
+rowOpenedAt open text = case open < 0 of
+  True -> row (S.trim text) []
+  False -> row (S.trim (S.take open text)) (valuesWritten (S.drop (open + 1) (S.replace ")" "" text)))
+
+valuesWritten :: String -> [String]
+valuesWritten text = L.filter (\v -> not (S.isEmpty v)) (L.map S.trim (S.splitOnChar 44 text))

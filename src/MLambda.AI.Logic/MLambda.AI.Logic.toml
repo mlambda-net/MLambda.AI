@@ -1,0 +1,52 @@
+# MLambda.AI.Logic -- logic first, because everything above it is logic wearing a costume: theories in rules/*.hs that an
+# engine runs, and proofs in rules/*.hp that the prover (MLambda.Math.Proof) and its micro-kernel judge as the sample runs.
+#   aleph run --project <this folder> -- <animals|families|chains|worlds|counting|sorts>
+# Counting.hs proves but does not run: it quantifies over Double for ring and linarith, so it has no engine.
+[package]
+name    = "mlambda-ai-logic"
+version = "0.1.0"
+namespace = "MLambda.AI.Logic"
+
+[dependencies]
+mlambda-shin-runtime = "*"
+mlambda-grammar-hilbert = "*"
+mlambda-math-proof = "*"
+mlambda-math-theories = "*"
+mlambda-math-theories-kernel = "*"
+
+# ONE THEORY A GENERATE: each theory its own engine, MLambda.AI.Logic.Theories.<Theory>Engine.
+[generate.animals]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Animals.hs"
+namespace = "MLambda.AI.Logic.Theories"
+
+[generate.families]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Families.hs"
+namespace = "MLambda.AI.Logic.Theories"
+
+[generate.chains]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Chains.hs"
+namespace = "MLambda.AI.Logic.Theories"
+
+[generate.worlds]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Worlds.hs"
+namespace = "MLambda.AI.Logic.Theories"
+
+[generate.sorts]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Sorts.hs"
+namespace = "MLambda.AI.Logic.Theories"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/*.hp and *.hs), carried in the package as MLambda.AI.Logic.Texts.texts.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Logic.Texts"
+binding   = "texts"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed = "*"

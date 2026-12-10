@@ -1,0 +1,169 @@
+-- Samples -- the six logic samples, each a type and its instance of Sample: what it tells an engine, what it asks, and the
+-- theorems the kernel proves as it runs. EVERY CLAIM PRINTED IS HILBERT'S: nothing here decides that fluffy is an animal
+-- or that dave is alice's descendant -- the theories in rules/ say what follows and their engines work it out.
+import Prelude
+import qualified Data.List as L
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.AI.Logic.Theories.AnimalsEngine as Zoo
+import qualified MLambda.AI.Logic.Theories.FamiliesEngine as Kin
+import qualified MLambda.AI.Logic.Theories.ChainsEngine as Claims
+import qualified MLambda.AI.Logic.Theories.WorldsEngine as Frames
+import qualified MLambda.AI.Logic.Theories.SortsEngine as Kinds
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Logic.Texts as Texts
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+-- The `.hp` and `.hs` texts this package carries, which the prover reads as a sample runs.
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+data Animals = Animals
+data Families = Families
+data Chains = Chains
+data Worlds = Worlds
+data Counting = Counting
+data Sorts = Sorts
+
+-- ── Animals: a thing belongs to the kinds its kinds belong to ─────────────────────────────────────────────────────
+
+zoo :: E.Engine
+zoo = told Zoo.shinModule
+  [ row "Thing" ["fluffy"], row "Thing" ["cat"], row "Thing" ["bird"], row "Thing" ["animal"]
+  , row "KindOf" ["cat", "animal"], row "KindOf" ["bird", "animal"], row "Known" ["fluffy", "cat"] ]
+
+kindsOf :: E.Engine -> String -> [String]
+kindsOf engine thing = answered engine "kinds" [thing] "kind"
+
+membersOf :: E.Engine -> String -> [String]
+membersOf engine kind = answered engine "members" [kind] "who"
+
+instance Sample Animals where
+  sampleName s = "animals"
+  summary s = "a thing belongs to the kinds its kinds belong to"
+  shown s = L.concat
+    [ [ "Told the engine that a cat and a bird are kinds of animal,", "and that fluffy is known to be a cat.", "" ]
+    , [ answerLine "What is fluffy?" (kindsOf zoo "fluffy"), "  'animal' is in that list and nobody put it there." ]
+    , verdicts shelf "Animals" ]
+
+-- ── Families: ancestors, and why two children of one parent are siblings ──────────────────────────────────────────
+
+family :: E.Engine
+family = told Kin.shinModule
+  [ row "Person" ["alice"], row "Person" ["bob"], row "Person" ["carol"], row "Person" ["dave"]
+  , row "Parent" ["alice", "bob"], row "Parent" ["alice", "carol"], row "Parent" ["bob", "dave"] ]
+
+descendantsOf :: E.Engine -> String -> [String]
+descendantsOf engine who = answered engine "ancestors" [who] "descendant"
+
+siblingsOf :: E.Engine -> String -> [String]
+siblingsOf engine who = answered engine "siblings_of" [who] "other"
+
+instance Sample Families where
+  sampleName s = "families"
+  summary s = "ancestors, and why two children of one parent are siblings"
+  shown s = L.concat
+    [ [ "The family:  alice ─┬─ bob ── dave", "                    └─ carol", "", "Three `parent` facts were asserted. Nothing else.", "" ]
+    , [ answerLine "Who descends from alice?" (descendantsOf family "alice")
+      , "  dave is her grandchild, reached by a fixpoint rather than a rule about grandchildren."
+      , answerLine "Who are bob's siblings?" (siblingsOf family "bob")
+      , "  carol, and NOT bob himself — the `x ≠ y` guard is the whole of that."
+      , "  Without it the rule matches bob twice as a child of alice."
+      , answerLine "And dave's?" (siblingsOf family "dave") ]
+    , verdicts shelf "Families" ]
+
+-- ── Chains: modus ponens, chained to the end ──────────────────────────────────────────────────────────────────────
+
+weather :: E.Engine
+weather = told Claims.shinModule
+  [ row "Holds" ["raining"], row "Says" ["raining", "wet_ground"], row "Says" ["wet_ground", "slippery"]
+  , row "Says" ["slippery", "be_careful"] ]
+
+truths :: E.Engine -> [String]
+truths engine = answered engine "truths" [] "what"
+
+followsFrom :: E.Engine -> String -> [String]
+followsFrom engine claim = answered engine "follows" [claim] "reached"
+
+instance Sample Chains where
+  sampleName s = "chains"
+  summary s = "modus ponens, chained to the end"
+  shown s = L.concat
+    [ [ "Four claims, and only one of them asserted true:", "  raining → wet_ground → slippery → be_careful", "" ]
+    , [ answerLine "What is true?" (truths weather)
+      , "  One was asserted. The other three followed, from a rule that never says"
+      , "  how long a chain may be." ]
+    , verdicts shelf "Chains" ]
+
+-- ── Worlds: the frame conditions, and which modal logic you chose ─────────────────────────────────────────────────
+
+frame :: E.Engine
+frame = told Frames.shinModule [ row "Place" ["here"], row "Sees" ["a", "b"], row "Sees" ["b", "c"] ]
+
+seenFrom :: E.Engine -> String -> [String]
+seenFrom engine place = answered engine "seen_from" [place] "to"
+
+instance Sample Worlds where
+  sampleName s = "worlds"
+  summary s = "the frame conditions, and which modal logic you chose"
+  shown s = L.concat
+    [ [ "A `world` is a way things could be, and `sees(w, u)` says u is possible from w."
+      , "Asserted: here is a place, and a sees b, and b sees c.", "" ]
+    , [ answerLine "What does 'here' see?" (seenFrom frame "here")
+      , "  Itself, by reflexivity — which holds of every world the host DECLARED."
+      , answerLine "What does 'a' see?" (seenFrom frame "a")
+      , "  c by transitivity — and a itself, which is worth a second look. Nobody"
+      , "  declared 'a' a place, so reflexivity never touched it. Symmetry turned"
+      , "  a→b into b→a, and transitivity composed the two. THIS IS WHY THE CHOICE"
+      , "  OF FRAME CONDITIONS IS THE CHOICE OF LOGIC: open a different set and"
+      , "  this answer changes." ]
+    , verdicts shelf "Worlds" ]
+
+-- ── Counting: arithmetic of the integers, computed by the kernel ──────────────────────────────────────────────────
+
+instance Sample Counting where
+  sampleName s = "counting"
+  summary s = "arithmetic of the integers, computed by the kernel"
+  shown s = L.append
+    [ "There is no engine in this sample, and that is the point."
+    , "Every claim below is about the library's integers, and the kernel computed it, with"
+    , "`axioms []` — nothing assumed, so nothing here to take on trust." ]
+    (verdicts shelf "Counting")
+
+-- ── Sorts: classification that individuates ───────────────────────────────────────────────────────────────────────
+
+kinds :: E.Engine
+kinds = told Kinds.shinModule
+  [ row "Kind" ["tabby"], row "Kind" ["cat"], row "Kind" ["mammal"], row "Kind" ["bird"]
+  , row "Sub" ["tabby", "cat"], row "Sub" ["cat", "mammal"], row "Disjoint" ["cat", "bird"], row "Inst" ["fluffy", "tabby"] ]
+
+travel :: E.Engine
+travel = told Kinds.shinModule
+  [ row "Kind" ["person"], row "Kind" ["passenger"], row "Sub" ["person", "passenger"], row "Same" ["alice", "bob", "passenger"] ]
+
+sortsOf :: E.Engine -> String -> [String]
+sortsOf engine thing = answered engine "sorts_of" [thing] "sort"
+
+impossible :: E.Engine -> [String]
+impossible engine = answered engine "impossible" [] "witness"
+
+sortsSharing :: E.Engine -> String -> String -> [String]
+sortsSharing engine left right = answered engine "sorts_sharing" [left, right] "under"
+
+instance Sample Sorts where
+  sampleName s = "sorts"
+  summary s = "classification that individuates"
+  shown s = L.concat
+    [ [ "A sortal classifies AND individuates. Asserted: tabby ⊑ cat ⊑ mammal,", "cat and bird are disjoint, and fluffy is a tabby.", "" ]
+    , [ answerLine "What sorts is fluffy an instance of?" (sortsOf kinds "fluffy"), answerLine "Any contradictions?" (impossible kinds) ]
+    , [ "", "And the point of the whole subject. Every person is a passenger;", "alice and bob are the same PASSENGER:", "" ]
+    , [ answerLine "Under which sorts are they the same?" (sortsSharing travel "alice" "bob")
+      , "  'person' is NOT there. Sameness climbs and does not descend — two people"
+      , "  can share a seat reservation. No law proves otherwise, on purpose." ]
+    , verdicts shelf "Sorts" ]

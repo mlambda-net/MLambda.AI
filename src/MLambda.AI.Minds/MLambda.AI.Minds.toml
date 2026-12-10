@@ -1,0 +1,53 @@
+# MLambda.AI.Minds -- time, duty, knowledge and belief: theories in rules/*.hs that an engine runs, and proofs in
+# rules/*.hp that say which modal logic each attitude is in, judged by the prover (MLambda.Math.Proof) as the sample runs.
+#   aleph run --project <this folder> -- <traffic|duty|knowledge|mind|deadlines>
+# It asks and proves the way MLambda.AI.Logic does (its Asking and Proving), so it depends on it.
+[package]
+name    = "mlambda-ai-minds"
+version = "0.1.0"
+namespace = "MLambda.AI.Minds"
+
+[dependencies]
+mlambda-shin-runtime = "*"
+mlambda-grammar-hilbert = "*"
+mlambda-math-proof = "*"
+mlambda-math-theories = "*"
+mlambda-math-theories-kernel = "*"
+mlambda-ai-logic = { path = "../MLambda.AI.Logic" }
+
+# ONE THEORY A GENERATE: each theory its own engine, MLambda.AI.Minds.Theories.<Theory>Engine.
+[generate.traffic]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Traffic.hs"
+namespace = "MLambda.AI.Minds.Theories"
+
+[generate.duty]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Duty.hs"
+namespace = "MLambda.AI.Minds.Theories"
+
+[generate.knowledge]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Knowledge.hs"
+namespace = "MLambda.AI.Minds.Theories"
+
+[generate.mind]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Mind.hs"
+namespace = "MLambda.AI.Minds.Theories"
+
+[generate.deadlines]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Deadlines.hs"
+namespace = "MLambda.AI.Minds.Theories"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/*.hp and *.hs), carried in the package as MLambda.AI.Minds.Texts.texts.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Minds.Texts"
+binding   = "texts"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed = "*"

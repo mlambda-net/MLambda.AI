@@ -1,0 +1,62 @@
+-- Counting.hp — arithmetic of the integers that is COMPUTED rather than trusted.
+--
+-- NO AXIOMS AND NO LEMMAS. `axioms []` is not an oversight. Every theorem stands on the kernel's
+-- own computation and nothing below leans on the one above it.
+--
+-- HOW `ring` IS CHECKED. The two sides are written back as one `Ring` expression each, their
+-- variables a list ρ, and the library's `Ring.right` is given them: it was proved, once, that when
+-- `Ring.same a b` computes to `true` the two are the same integer whatever ρ is. The kernel computes
+-- `Ring.same` itself when it checks the term; it never runs the search.
+--
+-- HOW `linarith` IS CHECKED. Each premise `x <= y` is a bound (`x < y` is `x + 1 <= y`). The
+-- library's `Bound.right` says: when the goal's high side plus the premises' low sides is the goal's
+-- low side plus the premises' high sides plus a whole number c, the goal follows. The kernel
+-- computes that sum; the premises chosen are the fewest that reach it.
+open Counting
+axioms []
+
+-- ── identities, decided by `ring` ──────────────────────────────────────────────────────────────
+
+theorem adding_then_taking_away : a + b - b = a
+proof
+  ring
+qed
+
+theorem doubling_is_adding_twice : 2 * a = a + a
+proof
+  ring
+qed
+
+theorem the_square_of_a_sum : (a + b) * (a + b) = a * a + 2 * a * b + b * b
+proof
+  ring
+qed
+
+-- HALFWAY, TWICE. Over the integers there is no `1 / 2`: the point halfway from a to b, doubled, is
+-- a + b; that is the same identity multiplied through by 2.
+theorem halfway_between : 2 * a + (b - a) = a + b
+proof
+  ring
+qed
+
+-- ── order, decided by `linarith` ───────────────────────────────────────────────────────────────
+
+theorem at_most_composes : ∀ x y z, x <= y ⇒ y <= z ⇒ x <= z
+proof
+  intro x y z first second
+  linarith
+qed
+
+-- A STRICT STEP SURVIVES A SLACK ONE. `x < y` is `x + 1 <= y`, so the sum of the two premises is
+-- the goal `x + 1 <= z` with nothing left over.
+theorem a_strict_step_survives : ∀ x y z, x < y ⇒ y <= z ⇒ x < z
+proof
+  intro x y z first second
+  linarith
+qed
+
+theorem four_steps_compose : ∀ w x y z, w <= x ⇒ x <= y ⇒ y <= z ⇒ w <= z
+proof
+  intro w x y z a b c
+  linarith
+qed

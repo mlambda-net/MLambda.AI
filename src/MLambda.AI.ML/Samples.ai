@@ -1,0 +1,220 @@
+-- Samples -- the four ML samples, each a type and its instance of Sample. IF A LINE HERE LOOKS LIKE MATHEMATICS, IT IS IN
+-- THE WRONG FILE: every formula (the fit, the network, the loss, the vote) is formulas/*.hb, written as Aleph by the
+-- Hilbert compiler and computed by Hilbert.Tensor. This builds the fixtures, calls the generated code and prints; the loss
+-- printed is the model's own `loss`, not a copy computed here. THE FIXTURES ARE TINY ON PURPOSE: a loss that falls on
+-- four points proves the training loop works, and says nothing about generalisation.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Float.RoundTrip
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.ML.Formulas.Line as Line
+import qualified MLambda.AI.ML.Formulas.Perceptron as P
+import qualified MLambda.AI.ML.Formulas.Classifier as C
+import qualified MLambda.AI.ML.Formulas.Nearest as Nearest
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+data LineSample = LineSample
+data PerceptronSample = PerceptronSample
+data ClassifierSample = ClassifierSample
+data NearestSample = NearestSample
+
+-- ── the fixtures ────────────────────────────────────────────────────────────────────────────────────────────
+
+-- A number as the generated code takes it: a rank-0 tensor.
+number :: Float -> T.Tensor
+number v = T.scalarTensor v
+
+-- Four points from y = 3x + 1; the design matrix carries a column of ones, which is how a line gets an intercept.
+lineInputs :: T.Tensor
+lineInputs = T.tensorOf [4, 2] [1.0, 1.0, 2.0, 1.0, 3.0, 1.0, 4.0, 1.0]
+
+lineOutputs :: T.Tensor
+lineOutputs = T.tensorOf [4] [4.0, 7.0, 10.0, 13.0]
+
+noisyOutputs :: T.Tensor
+noisyOutputs = T.tensorOf [4] [4.0, 8.0, 9.0, 13.0]
+
+-- XOR's four inputs, bare and with a column of ones (the bias), and its targets as one column and as two classes.
+xorInputs :: T.Tensor
+xorInputs = T.tensorOf [4, 2] [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0]
+
+xorBiased :: T.Tensor
+xorBiased = T.tensorOf [4, 3] [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+
+xorTargets :: T.Tensor
+xorTargets = T.tensorOf [4, 1] [0.0, 1.0, 1.0, 0.0]
+
+xorClasses :: T.Tensor
+xorClasses = T.tensorOf [4, 2] [1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]
+
+-- Class A near the origin, class B near (10, 10), one-hot per known point; and the two points asked about.
+knownPoints :: T.Tensor
+knownPoints = T.tensorOf [6, 2] [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 10.0, 10.0, 10.0, 11.0, 11.0, 10.0]
+
+knownClasses :: T.Tensor
+knownClasses = T.tensorOf [6, 2] [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+
+askedPoints :: T.Tensor
+askedPoints = T.tensorOf [2, 2] [0.5, 0.5, 10.5, 10.5]
+
+-- ── the models, stepped ─────────────────────────────────────────────────────────────────────────────────────
+
+-- A network of the given width and seed, as the model's constructor draws it.
+perceptron :: Float -> Float -> Float -> P.Perceptron
+perceptron inputs hidden seed = P.perceptronNew (number inputs) (number hidden) (number seed)
+
+classifier :: Float -> Float -> Float -> Float -> C.Classifier
+classifier inputs hidden classes seed = C.classifierNew (number inputs) (number hidden) (number classes) (number seed)
+
+-- The network after n steps of `train` at rate 0.5.
+perceptronAfter :: Int -> T.Tensor -> T.Tensor -> P.Perceptron -> P.Perceptron
+perceptronAfter n x y net = case n <= 0 of
+  True -> net
+  False -> perceptronAfter (n - 1) x y (P.perceptronTrain net x y (number 0.5))
+
+classifierAfter :: Int -> T.Tensor -> T.Tensor -> C.Classifier -> C.Classifier
+classifierAfter n x y net = case n <= 0 of
+  True -> net
+  False -> classifierAfter (n - 1) x y (C.classifierTrain net x y (number 0.5))
+
+-- ── as text ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The first value of a tensor, to three places.
+first3 :: T.Tensor -> String
+first3 t = case T.valuesOf t of
+  v : rest -> showFixed 3 v
+  [] -> "(empty)"
+
+-- The first value of a tensor, in full: a loss falling towards zero shows how far it fell.
+lossText :: T.Tensor -> String
+lossText t = case T.valuesOf t of
+  v : rest -> showDouble v
+  [] -> "(empty)"
+
+-- Values to three places, each right-aligned in six columns.
+row :: [Float] -> String
+row values = S.join "  " (L.map (\v -> padded 6 (showFixed 3 v)) values)
+
+padded :: Int -> String -> String
+padded width text = case S.length text >= width of
+  True -> text
+  False -> padded width (strcat " " text)
+
+-- Which of two classes a one-hot row says, read at the column of class A.
+classAt :: Int -> T.Tensor -> String
+classAt index t = case L.drop index (T.valuesOf t) of
+  v : rest -> classOfOne (v == 1.0)
+  [] -> "?"
+
+classOfOne :: Bool -> String
+classOfOne one = case one of
+  True -> "A"
+  False -> "B"
+
+-- Whether two tensors hold the same values.
+sameValues :: T.Tensor -> T.Tensor -> String
+sameValues a b = case L.length (T.valuesOf a) == L.length (T.valuesOf b) && L.all (\p -> fst' p == snd' p) (L.zip (T.valuesOf a) (T.valuesOf b)) of
+  True -> "True"
+  False -> "False"
+
+fst' :: (a, b) -> a
+fst' p = case p of
+  (a, b) -> a
+
+snd' :: (a, b) -> b
+snd' p = case p of
+  (a, b) -> b
+
+-- ── Line: fit a straight line, and recover one you chose ────────────────────────────────────────────────────
+
+instance Sample LineSample where
+  sampleName s = "line"
+  summary s = "fit a straight line, and recover one you chose"
+  shown s =
+    let line = Line.lineOf lineInputs lineOutputs in
+    let coefficients = T.valuesOf line in
+    [ "Four points from y = 3x + 1, with no noise in them."
+    , "The design matrix carries a column of ones: that is how a line gets an intercept.", ""
+    , S.concatStr ["  recovered   y = ", showFixed 3 (L.head coefficients), "x + ", showFixed 3 (L.head (L.drop 1 coefficients))]
+    , S.concatStr ["  at x = 10   predicts ", first3 (Line.predictWith line (T.tensorOf [1, 2] [10.0, 1.0])), "   (the line says 31)"]
+    , S.concatStr ["  spread      ", first3 (Line.spreadOf lineInputs lineOutputs), "   no noise in, no spread out"], ""
+    , "Now the same x with some noise in y:"
+    , strcat "  spread      " (first3 (Line.spreadOf lineInputs noisyOutputs)), ""
+    , "A fit without its spread invites false confidence. Both come from one .hb file." ]
+
+-- ── Perceptron: a model with weights, learning what a line cannot ───────────────────────────────────────────
+
+-- The loss at each step the sample reports, stepping the network between them.
+lossLines :: [Int] -> Int -> P.Perceptron -> [String]
+lossLines marks at net = case marks of
+  [] -> []
+  mark : rest ->
+    let reached = perceptronAfter (mark - at) xorInputs xorTargets net in
+    S.concatStr ["  ", padded 4 (showInt mark), "   ", lossText (P.perceptronLoss reached xorInputs xorTargets)] : lossLines rest mark reached
+
+instance Sample PerceptronSample where
+  sampleName s = "perceptron"
+  summary s = "a model with weights, learning what a line cannot"
+  shown s =
+    let fresh = perceptron 2.0 8.0 7.0 in
+    L.concat
+      [ [ "XOR: the smallest problem one layer cannot solve and two layers can.", ""
+        , "  step   loss"
+        , "  ────   ─────────" ]
+      , lossLines [0, 10, 50, 100, 250, 500] 0 fresh
+      , [ ""
+        , S.concatStr ["  answers  ", row (T.valuesOf (P.perceptronEval (perceptronAfter 501 xorInputs xorTargets fresh) xorInputs)), "   (XOR is 0 1 1 0)"], ""
+        , "One answer of the four was never learned. This network has no bias, so at"
+        , "(0, 0) it answers zero whatever its weights — and XOR's target there happens"
+        , "to be zero. Run `classifier` to see the same architecture get it wrong." ] ]
+
+-- ── Classifier: a class is one more index — and what a missing bias costs ───────────────────────────────────
+
+-- One seed with a column of ones: its loss after 500 steps, and whether every row's winner is its class.
+biasedLine :: Float -> String
+biasedLine seed =
+  let net = classifierAfter 500 xorBiased xorClasses (classifier 3.0 8.0 2.0 seed) in
+  S.concatStr ["With a column of ones, seed ", showDouble seed, ":   loss ", lossText (C.classifierLoss net xorBiased xorClasses)
+              , "   every row right: ", sameValues (C.classifierWinner net xorBiased) xorClasses]
+
+instance Sample ClassifierSample where
+  sampleName s = "classifier"
+  summary s = "a class is one more index — and what a missing bias costs"
+  shown s =
+    let bare = classifierAfter 500 xorInputs xorClasses (classifier 2.0 8.0 2.0 1.0) in
+    [ "XOR again, written as two classes: column 0 is 'off', column 1 is 'on'."
+    , "The network is the Perceptron with a wider last layer. That is all a class is.", ""
+    , "Without a bias column, after 500 steps:"
+    , S.concatStr ["  scores at (0,0)   ", row (L.take 2 (T.valuesOf (C.classifierEval bare xorInputs))), "   (should be 1 0)"]
+    , "  Zero for both. Every unit multiplies (0, 0) by its weights, and no amount"
+    , "  of training moves a product of zero.", ""
+    , biasedLine 1.0
+    , biasedLine 7.0, ""
+    , "By step 500, seed 7 has five of its eight hidden units dead. A dead ReLU unit"
+    , "passes back a zero gradient and never recovers, and the three survivors cannot"
+    , "tell row 0 from row 2 — so their gradients cancel and the loss stops at 0.25, the"
+    , "weights only wobbling in their last digits. That is gradient descent working"
+    , "correctly, and it is why real training restarts from several seeds." ]
+
+-- ── Nearest: the models that do not train ───────────────────────────────────────────────────────────────────
+
+instance Sample NearestSample where
+  sampleName s = "nearest"
+  summary s = "the models that do not train"
+  shown s =
+    let knn = Nearest.classifyNear askedPoints knownPoints knownClasses (number 2.0) in
+    let centre = Nearest.nearestCentre askedPoints knownPoints knownClasses in
+    [ "Class A near the origin, class B near (10, 10). Nothing is trained: every"
+    , "answer below is worked out at the moment it is asked.", ""
+    , "  asked           k-NN (k=2)   nearest centroid"
+    , S.concatStr ["  (0.5, 0.5)      ", classAt 0 knn, "            ", classAt 0 centre]
+    , S.concatStr ["  (10.5, 10.5)    ", classAt 2 knn, "            ", classAt 2 centre], ""
+    , "They agree. k-NN kept all six points to do it; nearest-centroid kept two"
+    , "averages. On clusters this clean the cheaper one is the right one — and a"
+    , "reader who has seen both stops thinking 'model' means 'weights'." ]
