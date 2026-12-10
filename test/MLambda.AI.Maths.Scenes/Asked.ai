@@ -1,0 +1,103 @@
+-- Asked -- what the scenes ask of the Maths samples, each answer a string: a formula the build folded, evaluated; a
+-- file's CAS asked to simplify, substitute, derive, solve or demonstrate; and a theorem of Maths.hp as the prover judges it.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Float.RoundTrip
+import MLambda.Grammar.Hilbert.AST (Expr)
+import MLambda.Hilbert.Algebra.Compute
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Maths.Formulas.Algebra as Algebra
+import qualified MLambda.AI.Maths.Formulas.Calculus as Calculus
+import qualified MLambda.AI.Maths.Unfolded.Unfolded as Unfolded
+import MLambda.AI.Maths.Scopes
+import MLambda.AI.Maths.Samples (shelf)
+
+-- ── the formulas, as the build left them ────────────────────────────────────────────────────────────────────
+
+-- Algebra.hb's `energy`, sin(x)² + cos(x)² after `pythagorean` folded it.
+energy :: Float -> String
+energy x = showDouble (Algebra.energy x)
+
+-- The same sum in a library that opens nothing, so it is computed.
+computed :: Float -> String
+computed x = showDouble (Unfolded.computed x)
+
+slope :: Float -> String
+slope x = showDouble (Calculus.slope x)
+
+chain :: Float -> String
+chain x = showDouble (Calculus.chain x)
+
+-- ── a file's CAS ──────────────────────────────────────────────────────────────────────────────────────────
+
+-- The term simplified by a file's laws.
+simplified :: String -> String -> String
+simplified file term = printedOr (casSimplifyTraced (scopeOf library file) (casExpr term))
+
+-- The laws that fired, in order: `unit, zero`, or `(none)`.
+stepsTaken :: String -> String -> String
+stepsTaken file term = stepsOr (casSimplifyTraced (scopeOf library file) (casExpr term))
+
+-- The name replaced by a term in an expression, then simplified by the file's laws.
+substituted :: String -> String -> String -> String -> String
+substituted file term name by = case casSubstitute (scopeOf library file) (casExpr term) name (casExpr by) of
+  Right e -> casPrinted e
+  Left why -> why
+
+-- Whether the file's laws bring two expressions to one normal form.
+equivalent :: String -> String -> String -> String
+equivalent file left right = case (casSimplify (scopeOf library file) (casExpr left), casSimplify (scopeOf library file) (casExpr right)) of
+  (Right l, Right r) -> yesOrNo (strEq (casPrinted l) (casPrinted r))
+  (Left why, other) -> why
+  (other, Left why) -> why
+
+-- The derivative by a file's laws, and the laws that took it.
+derived :: String -> String -> String -> String
+derived file term variable = printedOr (casDerivateTraced (scopeOf library file) (casExpr term) variable)
+
+derivedBy :: String -> String -> String -> String
+derivedBy file term variable = stepsOr (casDerivateTraced (scopeOf library file) (casExpr term) variable)
+
+-- The equation solved for the variable: `x = 2`, or `unsolved: <the closest equation>`.
+solved :: String -> String -> String -> String
+solved file equation variable = case casSolve (scopeOf library file) (casExpr equation) variable of
+  CasSolved name value -> casSolutionText (CasSolved name value)
+  CasUnsolved l r -> strcat "unsolved: " (casSolutionText (CasUnsolved l r))
+
+-- What the search writes for a theorem: its script, or `not found: …`.
+demonstrated :: String -> String -> String
+demonstrated file theorem = casDemonstrationText (casDemonstrate (scopeOf library file) (casTheorem theorem))
+
+-- The search's script handed to the checker: what the checker says of it.
+checkedAfterSearch :: String -> String -> String
+checkedAfterSearch file theorem = case casDemonstrate (scopeOf library file) (casTheorem theorem) of
+  CasDemonstrated steps found -> casVerdictText (casProof (scopeOf library file) found)
+  CasNotFound l r -> casDemonstrationText (CasNotFound l r)
+
+-- ── the kernel ────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The status of one theorem of Maths.hp, as the prover judges it now.
+kernelSays :: String -> String
+kernelSays name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf "Maths") of
+  Just j -> judgedStatus j
+  Nothing -> strcat name " is not in Maths.hp"
+
+-- ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+
+printedOr :: Either String (Expr, [String]) -> String
+printedOr answer = case answer of
+  Right (e, steps) -> casPrinted e
+  Left why -> why
+
+stepsOr :: Either String (Expr, [String]) -> String
+stepsOr answer = case answer of
+  Right (e, []) -> "(none)"
+  Right (e, steps) -> S.join ", " steps
+  Left why -> why
+
+yesOrNo :: Bool -> String
+yesOrNo b = case b of
+  True -> "yes"
+  False -> "no"

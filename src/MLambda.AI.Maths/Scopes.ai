@@ -1,0 +1,48 @@
+-- Scopes -- the computer algebra system of one formula file: exactly the laws the file declares or opens, and the laws
+-- of what those open, and no others (R(F) = own(F) ∪ ⋃ R(o) for every o the file opens). The CAS is Hilbert's
+-- (MLambda.Hilbert.Algebra): a scope is built from the text of the laws, so this only gathers the texts.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import MLambda.Hilbert.Algebra.Compute
+import qualified MLambda.AI.Maths.FormulaTexts as Formulas
+import qualified MLambda.AI.Maths.PreludeTexts as Preludes
+
+-- What gives a formula file its CAS.
+trait Scoped s where
+  scopeOf :: s -> String -> CasScope
+
+-- The texts the package carries: its formula files, and the preludes they open.
+data Library = Library [(String, String)] [(String, String)]
+
+library :: Library
+library = Library Formulas.texts Preludes.texts
+
+instance Scoped Library where
+  scopeOf lib file = casScope (S.join "\n" (L.map (\name -> textOf lib name) (reached lib [] [strcat file ".hb"]))) []
+
+-- Every text a file reaches through its opens, each once, the file itself first.
+reached :: Library -> [String] -> [String] -> [String]
+reached lib held waiting = case waiting of
+  [] -> L.reverse held
+  name : rest -> case L.elemBy strEq name held of
+    True -> reached lib held rest
+    False -> reached lib (name : held) (L.append rest (opensOf (textOf lib name)))
+
+-- `open Prelude.Arithmetic` is the prelude Arithmetic.hb, named `Prelude/Arithmetic.hb` so that a formula file of the
+-- same name (this package's Calculus.hb beside the prelude's) is never taken for it.
+opensOf :: String -> [String]
+opensOf text = L.map (\l -> S.concatStr ["Prelude/", S.drop 8 (S.trim (S.drop 5 (S.trim l))), ".hb"]) (L.filter (\l -> S.startsWith "open Prelude." (S.trim l)) (S.lines text))
+
+-- A formula file's text, or a prelude's (`Prelude/<File>.hb`).
+textOf :: Library -> String -> String
+textOf lib name = case lib of
+  Library formulas preludes -> case S.startsWith "Prelude/" name of
+    True -> textIn preludes (S.drop 8 name)
+    False -> textIn formulas name
+
+textIn :: [(String, String)] -> String -> String
+textIn texts name = case L.find (\t -> strEq (fst' t) name) texts of
+  Just t -> snd' t
+  Nothing -> ""

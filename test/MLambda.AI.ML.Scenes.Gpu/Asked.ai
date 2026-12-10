@@ -1,0 +1,208 @@
+-- Asked -- what the GPU scenes ask of the ML samples, each answer a string: a tensor's values (to six places, without
+-- trailing zeros), and yes or no for what a scene holds of a network (its weights moved, its loss fell, its shares are
+-- distributions). The fixtures and the stepping are the samples' own (MLambda.AI.ML.Samples).
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Float.RoundTrip
+import qualified Math.Float as F
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.ML.Formulas.Line as Line
+import qualified MLambda.AI.ML.Formulas.Perceptron as P
+import qualified MLambda.AI.ML.Formulas.Classifier as C
+import qualified MLambda.AI.ML.Formulas.Nearest as Nearest
+import MLambda.AI.ML.Samples
+
+-- ── Line ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- `errorOf` over two vectors at once, and a number broadcast across a vector.
+errorsOf :: String -> String
+errorsOf which = case which of
+  "two vectors" -> valuesText (Line.errorOf (T.tensorOf [3] [1.0, 2.0, 3.0]) (T.tensorOf [3] [1.0, 4.0, 0.0]))
+  "a number across a vector" -> valuesText (Line.errorOf (number 3.0) (T.tensorOf [3] [1.0, 2.0, 3.0]))
+  other -> strcat "there is no case called " other
+
+-- The line fitted to y = 3x + 1: [slope intercept].
+fittedLine :: String -> String
+fittedLine points = valuesText (Line.lineOf lineInputs lineOutputs)
+
+-- The fitted line asked at x = 10.
+predictedAt :: Float -> String
+predictedAt x = valuesText (Line.predictWith (Line.lineOf lineInputs lineOutputs) (T.tensorOf [1, 2] [x, 1.0]))
+
+spreadExact :: String -> String
+spreadExact points = valuesText (Line.spreadOf lineInputs lineOutputs)
+
+-- Whether the noisy points spread by more than a tenth.
+spreadsNoisy :: String -> String
+spreadsNoisy points = yesOrNo (firstValue (Line.spreadOf lineInputs noisyOutputs) > 0.1)
+
+fittedValues :: String -> String
+fittedValues points = valuesText (Line.fittedTo lineInputs lineOutputs)
+
+-- ── Nearest ───────────────────────────────────────────────────────────────────────────────────────────────
+
+classifiedNear :: Float -> String
+classifiedNear k = valuesText (Nearest.classifyNear askedPoints knownPoints knownClasses (number k))
+
+sharedNear :: Float -> String
+sharedNear k = valuesText (Nearest.sharesNear askedPoints knownPoints knownClasses (number k))
+
+centred :: String -> String
+centred points = valuesText (Nearest.nearestCentre askedPoints knownPoints knownClasses)
+
+-- The mean of the k nearest of 0, 1, 2 and 10 (valued 0, 10, 20, 100) to 0.9.
+regressedNear :: Float -> String
+regressedNear k = valuesText (Nearest.regressNear (T.tensorOf [1, 1] [0.9]) (T.tensorOf [4, 1] [0.0, 1.0, 2.0, 10.0]) (T.tensorOf [4] [0.0, 10.0, 20.0, 100.0]) (number k))
+
+-- A scene writes every number as a Float (Dream): a seed is one, and a count of steps is read back as a whole number.
+
+-- ── Perceptron ────────────────────────────────────────────────────────────────────────────────────────────
+
+perceptronLossOf :: P.Perceptron -> Float
+perceptronLossOf net = firstValue (P.perceptronLoss net xorInputs xorTargets)
+
+-- A fresh network's first weights and its answers each hold a value that is not zero.
+perceptronAlive :: Float -> String
+perceptronAlive seed =
+  let net = perceptron 2.0 8.0 seed in
+  yesOrNo (anyNonZero (P.perceptronWeightFirst net) && anyNonZero (P.perceptronEval net xorInputs))
+
+-- The loss after n steps is under half the fresh network's.
+perceptronHalved :: Float -> Float -> String
+perceptronHalved seed steps =
+  let fresh = perceptron 2.0 8.0 seed in
+  yesOrNo (perceptronLossOf (perceptronAfter (F.floatToInt steps) xorInputs xorTargets fresh) < perceptronLossOf fresh * 0.5)
+
+-- One call to train changes the first weights.
+perceptronMoved :: Float -> String
+perceptronMoved seed =
+  let fresh = perceptron 2.0 8.0 seed in
+  yesOrNo (not (sameTensor (P.perceptronWeightFirst fresh) (P.perceptronWeightFirst (perceptronAfter 1 xorInputs xorTargets fresh))))
+
+-- Two networks drawn from these seeds hold the same first weights.
+perceptronsAlike :: Float -> Float -> String
+perceptronsAlike a b = yesOrNo (sameTensor (P.perceptronWeightFirst (perceptron 2.0 8.0 a)) (P.perceptronWeightFirst (perceptron 2.0 8.0 b)))
+
+-- ── Classifier ────────────────────────────────────────────────────────────────────────────────────────────
+
+-- A classifier over the biased inputs after n steps from a seed.
+trainedClassifier :: Float -> Float -> C.Classifier
+trainedClassifier seed steps = classifierAfter (F.floatToInt steps) xorBiased xorClasses (classifier 3.0 8.0 2.0 seed)
+
+classifierLossOf :: C.Classifier -> Float
+classifierLossOf net = firstValue (C.classifierLoss net xorBiased xorClasses)
+
+-- Every row of the shares is non-negative and sums to one (to nine places).
+sharesAreDistributions :: Float -> String
+sharesAreDistributions seed = yesOrNo (L.all distribution (pairs (T.valuesOf (C.classifierShares (classifier 3.0 8.0 2.0 seed) xorBiased))))
+
+distribution :: (Float, Float) -> Bool
+distribution p = case p of
+  (off, on) -> off >= 0.0 && on >= 0.0 && near (off + on) 1.0
+
+-- The scores and the shares pick the same class on every row.
+softmaxKeepsWinner :: Float -> String
+softmaxKeepsWinner seed =
+  let net = classifier 3.0 8.0 2.0 seed in
+  yesOrNo (L.all (\p -> sameAnswer (sayOn (fst' p)) (sayOn (snd' p))) (L.zip (pairs (T.valuesOf (C.classifierEval net xorBiased))) (pairs (T.valuesOf (C.classifierShares net xorBiased)))))
+
+sameAnswer :: Bool -> Bool -> Bool
+sameAnswer a b = case (a, b) of
+  (True, True) -> True
+  (False, False) -> True
+  other -> False
+
+sayOn :: (Float, Float) -> Bool
+sayOn p = case p of
+  (off, on) -> on > off
+
+classifierHalved :: Float -> Float -> String
+classifierHalved seed steps = yesOrNo (classifierLossOf (trainedClassifier seed steps) < classifierLossOf (trainedClassifier seed 0.0) * 0.5)
+
+-- The winner of every row, one-hot.
+winners :: Float -> Float -> String
+winners seed steps = valuesText (C.classifierWinner (trainedClassifier seed steps) xorBiased)
+
+-- The scores at the origin of a classifier trained without the bias column.
+originScores :: Float -> Float -> String
+originScores seed steps = valuesText (T.tensorOf [2] (L.take 2 (T.valuesOf (C.classifierEval (classifierAfter (F.floatToInt steps) xorInputs xorClasses (classifier 2.0 8.0 2.0 seed)) xorInputs))))
+
+-- AFTER n STEPS, MORE STEPS: whether the loss is still above a tenth and has not moved (to nine places). Dying ReLU: the
+-- survivors cannot tell row 0 from row 2, the gradients of the two cancel, and there is no slope left to follow.
+stuckFor :: Float -> Float -> Float -> String
+stuckFor seed steps more =
+  let at = trainedClassifier seed steps in
+  let later = classifierAfter (F.floatToInt more) xorBiased xorClasses at in
+  yesOrNo (classifierLossOf later > 0.1 && near (classifierLossOf later) (classifierLossOf at))
+
+-- NOT BIT FOR BIT: on the GPU the two cancelling gradients are summed in another order than on a CPU, so the stuck
+-- weights wobble in their last digits rather than freeze. Whether the largest move over more steps stays under 1e-6.
+wobblesInPlace :: Float -> Float -> Float -> String
+wobblesInPlace seed steps more =
+  let at = trainedClassifier seed steps in
+  let later = classifierAfter (F.floatToInt more) xorBiased xorClasses at in
+  yesOrNo (L.all (\p -> absOf (fst' p - snd' p) < 0.000001) (L.zip (T.valuesOf (C.classifierWeightFirst at)) (T.valuesOf (C.classifierWeightFirst later))))
+
+-- A good start at the same point: one more step still lowers the loss.
+stillFalling :: Float -> Float -> String
+stillFalling seed steps =
+  let at = trainedClassifier seed steps in
+  yesOrNo (classifierLossOf (classifierAfter 1 xorBiased xorClasses at) < classifierLossOf at)
+
+-- ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- A tensor's values, each to six places without trailing zeros: `1 0 0 1`.
+valuesText :: T.Tensor -> String
+valuesText t = S.join " " (L.map (\v -> trimmed (showFixed 6 v)) (T.valuesOf t))
+
+trimmed :: String -> String
+trimmed text = case S.indexOf "." text >= 0 of
+  False -> unsigned text
+  True -> unsigned (pointless (zeroless text))
+
+-- A zero written negative (-0) is zero.
+unsigned :: String -> String
+unsigned text = case strEq text "-0" of
+  True -> "0"
+  False -> text
+
+zeroless :: String -> String
+zeroless text = case S.endsWith "0" text of
+  True -> zeroless (S.take (S.length text - 1) text)
+  False -> text
+
+pointless :: String -> String
+pointless text = case S.endsWith "." text of
+  True -> S.take (S.length text - 1) text
+  False -> text
+
+firstValue :: T.Tensor -> Float
+firstValue t = case T.valuesOf t of
+  v : rest -> v
+  [] -> 0.0
+
+anyNonZero :: T.Tensor -> Bool
+anyNonZero t = L.any (\v -> not (v == 0.0)) (T.valuesOf t)
+
+sameTensor :: T.Tensor -> T.Tensor -> Bool
+sameTensor a b = L.length (T.valuesOf a) == L.length (T.valuesOf b) && L.all (\p -> fst' p == snd' p) (L.zip (T.valuesOf a) (T.valuesOf b))
+
+-- A flat list read two at a time: a row of two classes.
+pairs :: [Float] -> [(Float, Float)]
+pairs values = case values of
+  a : b : rest -> (a, b) : pairs rest
+  other -> []
+
+absOf :: Float -> Float
+absOf a = case a < 0.0 of
+  True -> 0.0 - a
+  False -> a
+
+near :: Float -> Float -> Bool
+near a b = a - b < 0.000000001 && b - a < 0.000000001
+
+yesOrNo :: Bool -> String
+yesOrNo b = case b of
+  True -> "yes"
+  False -> "no"

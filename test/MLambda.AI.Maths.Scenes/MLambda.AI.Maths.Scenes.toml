@@ -1,0 +1,27 @@
+# MLambda.AI.Maths.Scenes -- every test of the Maths samples (MLambda.AI.Maths) that needs no device, in Dream: what the
+# laws folded at build time (Algebra, Calculus), what each file's CAS answers from the laws it can see (simplify,
+# substitute, derive, solve, demonstrate, check), and the theorems of Maths.hp judged by the prover as the scene runs. The
+# Linear sample computes on the GPU and has its own suite (MLambda.AI.Maths.Scenes.Gpu). Every .dm under Scenes/ becomes
+# AI.Maths.Suites.<Stem> before each build.
+#   aleph test --project <absolute path to this folder>
+[package]
+name    = "mlambda-ai-maths-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Maths.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime   = "*"
+mlambda-hilbert-algebra = "*"
+mlambda-grammar-hilbert = "*"
+mlambda-math-proof      = "*"
+mlambda-ai-logic        = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-maths        = { path = "../../src/MLambda.AI.Maths" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Maths.Suites"
+
+[generators]
+mlambda-dream = "*"
