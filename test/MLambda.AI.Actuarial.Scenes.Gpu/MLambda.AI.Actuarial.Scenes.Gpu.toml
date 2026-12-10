@@ -1,0 +1,43 @@
+# MLambda.AI.Actuarial.Scenes.Gpu -- what the Actuarial sample (MLambda.AI.Actuarial) computes over tensors, on the
+# machine's GPU through Fusion (Hilbert.Host), in Dream: the corpus as House.hb's frame reads it, the fair-value fit and
+# its spread, what a condition point is worth in each age band, and the declared hazard. The column checks a scene asks
+# (counts, band means) are formulas/Checks.hb, on tensors too. The mock answers every graph with zeros, so these values
+# are checked on the real device, and the workspace's [ci] skip leaves this suite out of the runners. Every .dm under
+# Scenes/ becomes AI.Actuarial.Gpu.Suites.<Stem> before each build:
+#   aleph build --test --project <absolute path to this folder> -o <program>; <program>
+[package]
+name    = "mlambda-ai-actuarial-scenes-gpu"
+version = "0.1.0"
+namespace = "MLambda.AI.Actuarial.Scenes.Gpu"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime  = "*"
+mlambda-hilbert-runtime = "*"
+mlambda-hilbert-tensor = "*"
+mlambda-hilbert-host   = "*"
+mlambda-ai-actuarial   = { path = "../../src/MLambda.AI.Actuarial" }
+
+# What a scene counts and averages over the corpus's columns, as MLambda.AI.Actuarial.Scenes.Gpu.Checks.
+[generate.formulas]
+generator = "mlambda-hilbert-compiler"
+input     = "formulas"
+namespace = "MLambda.AI.Actuarial.Scenes.Gpu"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Actuarial.Gpu.Suites"
+
+# Its tests need the machine's GPU: a workspace's `aleph test` leaves them out (and CI).
+[test]
+gpu = true
+
+# A GPU suite runs as a program: glibc linked dynamically, so it can open the vendor drivers (libcuda, libvulkan).
+[platform.linux]
+link = "dynamic"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-dream = "*"

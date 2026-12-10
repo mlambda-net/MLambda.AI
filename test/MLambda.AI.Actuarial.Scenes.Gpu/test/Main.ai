@@ -1,0 +1,9 @@
+-- Every Dream suite of MLambda.AI.Actuarial that computes on the GPU: the machine's device installed first
+-- (installTensor, Tensor.Drivers through Hilbert.Host), as every program that computes does.
+import Prelude
+import Test
+import MLambda.Hilbert.Tensor.Install
+import qualified AI.Actuarial.Gpu.Suites.Suites as Suites
+
+main = case installTensor of
+  installed -> reportSummary (runSuites Suites.suites)

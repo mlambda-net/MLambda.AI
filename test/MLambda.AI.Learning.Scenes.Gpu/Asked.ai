@@ -1,0 +1,147 @@
+-- Asked -- what the GPU scenes ask of the Learning samples, each answer a string: a tensor's values (to six places,
+-- without trailing zeros), and what a learner trained on the cliff does (its greedy path, whether it improved). The
+-- bandit, the learners, the cliff and the stepping are the samples' own (MLambda.AI.Learning.Samples).
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Float.RoundTrip
+import qualified Math.Float as F
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import qualified MLambda.AI.Learning.Formulas.Bandit as B
+import qualified MLambda.AI.Learning.Formulas.QTable as Q
+import qualified MLambda.AI.Learning.Formulas.Sarsa as Sa
+import MLambda.AI.Learning.Samples
+
+-- A scene writes every number as a Float (Dream): an arm, a count of pulls and a seed are read back as whole numbers.
+
+-- ── Bandit: the sample's three arms, paying 0.1, 0.5 and 0.9 ──────────────────────────────────────────────
+
+-- What the arms are believed worth, starting at `start`, after one arm is pulled some times.
+meansAfter :: Float -> Float -> Float -> String
+meansAfter start arm times = valuesText (B.banditMeans (pulled (F.floatToInt arm) (F.floatToInt times) (bandit start)))
+
+-- How many times each arm was pulled (the `counts` weight).
+countsAfter :: Float -> Float -> Float -> String
+countsAfter start arm times = valuesText (B.banditWeightCounts (pulled (F.floatToInt arm) (F.floatToInt times) (bandit start)))
+
+-- Every arm pulled the same number of times, from no belief at all (start 0).
+everyArm :: Int -> B.Bandit
+everyArm times = pulled 2 times (pulled 1 times (pulled 0 times (bandit 0.0)))
+
+-- The chances of each arm at ε, after every arm is pulled some times.
+chancesAfter :: Float -> Float -> String
+chancesAfter times eps = valuesText (B.banditChoose (everyArm (F.floatToInt times)) (number eps))
+
+-- Whether those chances are a distribution: each in [0, 1], and they sum to one.
+distributionAfter :: Float -> Float -> String
+distributionAfter times eps = yesOrNo (isDistribution (T.valuesOf (B.banditChoose (everyArm (F.floatToInt times)) (number eps))))
+
+-- The chances of a bandit nothing was pulled from yet, every arm believed worth 10.
+freshChances :: Float -> String
+freshChances eps = valuesText (B.banditChoose (bandit 10.0) (number eps))
+
+-- Whether the beliefs rank the arms as they pay: arm 2 above arm 1 above arm 0.
+rankedAfter :: Float -> String
+rankedAfter times = case T.valuesOf (B.banditMeans (everyArm (F.floatToInt times))) of
+  [m0, m1, m2] -> yesOrNo (m1 - m0 > 0.0 && m2 - m1 > 0.0)
+  other -> strcat "three means expected, got " (showInt (L.length other))
+
+-- ── one TD step, no episode ───────────────────────────────────────────────────────────────────────────────
+
+-- From an all-zero table: one step from state 14 by action 0, costing 1, into state 7, at rate 0.5. The entry it
+-- moved, and how many of the table's entries are not zero.
+oneStep :: String -> String
+oneStep learner = case learner of
+  "Q-learning" -> stepped (T.valuesOf (Q.qTableWeightQ (Q.qTableTrain (freshQ 0) (one 14.0) (one 0.0) (one (0.0 - 1.0)) (one 7.0) (one 0.0) (number 0.5) (number 1.0))))
+  "Sarsa" -> stepped (T.valuesOf (Sa.sarsaWeightQ (Sa.sarsaTrain (freshSarsa 0) (one 14.0) (one 0.0) (one (0.0 - 1.0)) (one 7.0) (one 0.0) (one 0.0) (number 0.5) (number 1.0))))
+  other -> strcat "there is no learner called " other
+
+stepped :: [Float] -> String
+stepped q = S.concatStr ["entry ", valueText (L.head (L.drop 56 q)), ", not zero ", showInt (L.length (L.filter (\v -> not (v == 0.0)) q))]
+
+freshQ :: Int -> Q.QTable
+freshQ n = Q.qTableNew (number 21.0) (number 4.0)
+
+freshSarsa :: Int -> Sa.Sarsa
+freshSarsa n = Sa.sarsaNew (number 21.0) (number 4.0)
+
+-- First both tables learn that state 5, action 1 is worth 10 (rate 1, terminal). Then a step from state 0 by action 0
+-- into state 5, costing nothing, at rate 0.5, Sarsa told the next action taken was 0 (worth nothing): where q[0, 0]
+-- lands. Q-learning aims at the best next action (10, so 5); Sarsa at the one taken (0, so 0).
+aimedAt :: String -> String
+aimedAt learner = case learner of
+  "Q-learning" ->
+    let taught = Q.qTableTrain (freshQ 0) (one 5.0) (one 1.0) (one 10.0) (one 5.0) (one 1.0) (number 1.0) (number 1.0) in
+    valueText (L.head (T.valuesOf (Q.qTableWeightQ (Q.qTableTrain taught (one 0.0) (one 0.0) (one 0.0) (one 5.0) (one 0.0) (number 0.5) (number 1.0)))))
+  "Sarsa" ->
+    let taught = Sa.sarsaTrain (freshSarsa 0) (one 5.0) (one 1.0) (one 10.0) (one 5.0) (one 1.0) (one 1.0) (number 1.0) (number 1.0) in
+    valueText (L.head (T.valuesOf (Sa.sarsaWeightQ (Sa.sarsaTrain taught (one 0.0) (one 0.0) (one 0.0) (one 5.0) (one 0.0) (one 0.0) (number 0.5) (number 1.0)))))
+  other -> strcat "there is no learner called " other
+
+-- ── the cliff: 120 episodes from a seed ───────────────────────────────────────────────────────────────────
+
+-- What a learner trained 120 episodes on the cliff from a seed does: whether its last 20 episodes earned more than its
+-- first 20, whether its greedy path reaches the goal (and in how many steps, when asked), and whether it uses the far
+-- row. Sarsa's path is not counted: it goes round by the far row, but where it comes back down varies with the seed.
+learned :: String -> Float -> String
+learned learner seed = case learner of
+  "Q-learning" -> described True (trained Cliff 120 (F.floatToInt seed) (freshOff Cliff))
+  "Sarsa" -> described False (trained Cliff 120 (F.floatToInt seed) (freshOn Cliff))
+  other -> strcat "there is no learner called " other
+
+described :: Episodic l => Bool -> (l, [Float]) -> String
+described counted run = case run of
+  (learner, returns) ->
+    let path = greedyPath Cliff learner stepLimit in
+    S.concatStr [ "improved ", yesOrNo (averageOf (L.drop 100 returns) - averageOf (L.take 20 returns) > 0.0)
+                , ", ", reached counted path
+                , ", far row ", yesOrNo (L.any (\p -> rowAt p == 0) path) ]
+
+-- Whether a path ends at the goal, with its length in steps when counted.
+reached :: Bool -> [Int] -> String
+reached counted path = case (L.head (L.reverse path) == goalOf Cliff, counted) of
+  (True, True) -> S.concatStr ["goal in ", showInt (L.length path - 1), " steps"]
+  (True, False) -> "reaches the goal"
+  (False, _) -> "never reaches the goal"
+
+averageOf :: [Float] -> Float
+averageOf xs = F.fdiv (L.foldl (\a b -> a + b) 0.0 xs) (F.intToFloat (L.length xs))
+
+-- ── as text ───────────────────────────────────────────────────────────────────────────────────────────────
+
+isDistribution :: [Float] -> Bool
+isDistribution chances =
+  let gap = L.foldl (\a b -> a + b) 0.0 chances - 1.0 in
+  L.all (\c -> c >= 0.0 && 1.0 - c >= 0.0) chances && gap * gap < 1.0e-18
+
+valuesText :: T.Tensor -> String
+valuesText t = S.join " " (L.map valueText (T.valuesOf t))
+
+valueText :: Float -> String
+valueText v = trimmed (showFixed 6 v)
+
+trimmed :: String -> String
+trimmed text = case S.indexOf "." text >= 0 of
+  False -> unsigned text
+  True -> unsigned (pointless (zeroless text))
+
+-- A zero written negative (-0) is zero.
+unsigned :: String -> String
+unsigned text = case strEq text "-0" of
+  True -> "0"
+  False -> text
+
+zeroless :: String -> String
+zeroless text = case S.endsWith "0" text of
+  True -> zeroless (S.take (S.length text - 1) text)
+  False -> text
+
+pointless :: String -> String
+pointless text = case S.endsWith "." text of
+  True -> S.take (S.length text - 1) text
+  False -> text
+
+yesOrNo :: Bool -> String
+yesOrNo b = case b of
+  True -> "yes"
+  False -> "no"

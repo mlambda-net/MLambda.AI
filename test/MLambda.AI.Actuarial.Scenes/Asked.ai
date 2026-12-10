@@ -1,0 +1,178 @@
+-- Asked -- what the scenes ask of the Actuarial sample, each answer a string: the formulas that take plain numbers (the
+-- synthesised loan, the exposure, the ruin theory), an agent or the panel told rows and asked what follows, and the
+-- status of a theorem of rules/*.hp the prover judges as the scene runs. The agents, their rows and the panel are the
+-- sample's own (MLambda.AI.Actuarial.Purchase).
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import Data.Float.RoundTrip
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as Tm
+import qualified MLambda.AI.Actuarial.Formulas.Credit as K
+import qualified MLambda.AI.Actuarial.Formulas.Condition as C
+import qualified MLambda.AI.Actuarial.Formulas.Reserve as R
+import qualified MLambda.AI.Actuarial.Theories.RiskEngine as Risk
+import MLambda.Math.Proof.Prover
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import MLambda.AI.Actuarial.Purchase
+import qualified MLambda.AI.Actuarial.Texts as Texts
+
+-- A scene writes every number as a Float (Dream): a whole number is read back as one where an agent believes it.
+
+-- ── the synthesised loan (formulas/Credit.hb) ─────────────────────────────────────────────────────────────
+
+-- The loan-to-value and the rate synthesised from a price, at the sample's seed, to six places.
+loanAt :: Float -> String
+loanAt price = S.concatStr ["loan-to-value ", sixPlaces (K.loanToValueOf price loanSeed), ", rate ", sixPlaces (K.rateOf price loanSeed)]
+
+-- Whether two prices synthesise different loans.
+loansDiffer :: Float -> Float -> String
+loansDiffer a b = yesOrNo (not (K.loanToValueOf a loanSeed == K.loanToValueOf b loanSeed))
+
+-- Whether every price from 50 000 to 500 000, a thousand apart, synthesises a loan inside its declared ranges: a
+-- loan-to-value in [0.60, 0.95] and a rate in [0.03, 0.08].
+loansInRange :: String -> String
+loansInRange prices = yesOrNo (L.all inRange (L.map (\k -> F.intToFloat (k * 1000)) (L.rangeFromTo 50 500)))
+
+inRange :: Float -> Bool
+inRange price =
+  let ltv = K.loanToValueOf price loanSeed in
+  let rate = K.rateOf price loanSeed in
+  ltv - 0.6 >= 0.0 && 0.95 - ltv >= 0.0 && rate - 0.03 >= 0.0 && 0.08 - rate >= 0.0
+
+-- The chance of at least one default at a hazard, to five places.
+chanceAt :: Float -> String
+chanceAt hazard = showFixed 5 (K.defaultChance hazard)
+
+-- What is lost if a loan defaults, to the cent.
+lossAt :: Float -> Float -> String
+lossAt price ltv = showFixed 2 (K.lossGivenDefault price ltv)
+
+-- ── the exposure (formulas/Condition.hb) ──────────────────────────────────────────────────────────────────
+
+pointsBelow :: Float -> String
+pointsBelow rating = showFixed 0 (C.pointsBelowTypical rating)
+
+exposureAt :: Float -> Float -> String
+exposureAt rating perPoint = showFixed 0 (C.repairExposure rating perPoint)
+
+-- ── the ruin theory (formulas/Reserve.hb) ─────────────────────────────────────────────────────────────────
+
+-- A fund putting aside `premium` a year against claims of `claim` arriving `rate` a year.
+loading :: Float -> Float -> Float -> String
+loading premium rate claim = sixPlaces (R.loadingOf premium rate claim)
+
+adjustment :: Float -> Float -> Float -> String
+adjustment premium rate claim = showFixed 11 (R.adjustmentOf premium rate claim)
+
+-- The reserve that keeps the chance of ever being ruined at a tolerance, to the cent.
+reserve :: Float -> Float -> Float -> Float -> String
+reserve premium rate claim eps = showFixed 2 (R.reserveFor premium rate claim eps)
+
+-- The Lundberg bound at the reserve for a tolerance: the tolerance again.
+boundAtReserve :: Float -> Float -> Float -> Float -> String
+boundAtReserve premium rate claim eps = sixPlaces (R.ruinBound (R.reserveFor premium rate claim eps) premium rate claim)
+
+-- Whether a fund holding more is less likely ever to be ruined.
+moreHeldIsSafer :: Float -> Float -> String
+moreHeldIsSafer less more = yesOrNo (R.ruinBound less 12000.0 0.5 18000.0 - R.ruinBound more 12000.0 0.5 18000.0 > 0.0)
+
+-- Whether the reserve formula answers a finite number (it is infinite when ruin is certain).
+reserveFinite :: Float -> Float -> Float -> String
+reserveFinite premium rate claim = yesOrNo (R.reserveFor premium rate claim 0.05 < 1.0e300)
+
+afterYear :: Float -> Float -> Float -> String
+afterYear surplus premium claim = showFixed 0 (R.afterOneYear surplus premium claim)
+
+-- ── the agents (agents/*.ha) ──────────────────────────────────────────────────────────────────────────────
+
+-- What an agent intends, believing its number with its tolerance and ceiling.
+valuationIntends :: Float -> String
+valuationIntends hundredths = dashed (intendedBy ValuationAgent (judging "v" "Excess" (F.floatToInt hundredths) 100 300))
+
+conditionIntends :: Float -> String
+conditionIntends thousands = dashed (intendedBy ConditionAgent (judging "c" "Exposure" (F.floatToInt thousands) 10 40))
+
+creditIntends :: Float -> String
+creditIntends basisPoints = dashed (intendedBy CreditAgent (judging "k" "Chance" (F.floatToInt basisPoints) 1000 2000))
+
+intendedBy :: Assessor a => a -> [Kb.Fact] -> [String]
+intendedBy agent rows = answered (engineOf agent rows) "intentions" [selfOf agent] "plan"
+
+-- Whether every excess from -50 to 400 hundredths of a spread gets exactly one verdict.
+oneVerdictEach :: String -> String
+oneVerdictEach range = yesOrNo (L.all (\e -> L.length (intendedBy ValuationAgent (judging "v" "Excess" e 100 300)) == 1) (L.rangeFromTo (0 - 50) 400))
+
+-- What the valuation agent has met, told it settled its verdict some way (or told nothing, "nothing").
+valuationMet :: String -> String
+valuationMet how = case how of
+  "nothing" -> dashed (met' (judging "v" "Excess" 50 100 300))
+  _ -> dashed (met' (L.append (judging "v" "Excess" 50 100 300) [about "Settled" "v" [Tm.text "Buy", Tm.text how]]))
+
+met' :: [Kb.Fact] -> [String]
+met' rows = answered (engineOf ValuationAgent rows) "met" ["v"] "goal"
+
+-- ── the panel (rules/Adjudicator.hs) ──────────────────────────────────────────────────────────────────────
+
+-- The ruling on h1, the three agents having said their plans (`Buy Buy Walk`; a dash for one that intends nothing).
+ruled :: String -> String
+ruled plans = dashed (ruling "h1" (heard "h1" plans))
+
+heard :: String -> String -> [Kb.Fact]
+heard purchase plans = L.concatMap (\p -> said (fst' p) purchase (planned (snd' p))) (L.zip ["valuation", "condition", "credit"] (S.words plans))
+
+planned :: String -> [String]
+planned plan = case plan of
+  "—" -> []
+  _ -> [plan]
+
+-- Two purchases judged in one panel: h1 heard one way and h2 another.
+ruledApart :: String -> String -> String
+ruledApart first second =
+  let says = L.append (heard "h1" first) (heard "h2" second) in
+  S.concatStr ["h1 ", dashed (ruling "h1" says), "; h2 ", dashed (ruling "h2" says)]
+
+-- ── what a risk judgement means (rules/Risk.hs) ───────────────────────────────────────────────────────────
+
+-- Risk's engine told rows (`Assessed(v, o1); Within(v, o1)`), asked which offers v finds acceptable.
+acceptable :: String -> String
+acceptable rows = listed (answered (told Risk.shinModule (rowsWritten rows)) "acceptable_offers" ["v"] "offer")
+
+-- Which agents contradict themselves.
+contradicted :: String -> String
+contradicted rows = listed (answered (told Risk.shinModule (rowsWritten rows)) "contradicted" [] "who")
+
+-- ── the theorems ──────────────────────────────────────────────────────────────────────────────────────────
+
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+-- What the prover made of one claim of <file>.hp, and why when it is not proved.
+status :: String -> String -> String
+status file name = case L.find (\j -> strEq (judgedName j) name) (theorems shelf file) of
+  Nothing -> S.concatStr [name, " is not in ", file, ".hp"]
+  Just j -> case strEq (judgedStatus j) "Proved" of
+    True -> "Proved"
+    False -> S.concatStr [judgedStatus j, ": ", judgedDetail j]
+
+-- Every claim of <file>.hp, in its order: so a theorem added to the file is a scene nobody has written yet.
+claims :: String -> String
+claims file = S.join ", " (L.map judgedName (theorems shelf file))
+
+-- ── as text ───────────────────────────────────────────────────────────────────────────────────────────────
+
+sixPlaces :: Float -> String
+sixPlaces v = showFixed 6 v
+
+dashed :: [String] -> String
+dashed values = case values of
+  [] -> "—"
+  _ -> S.join ", " values
+
+yesOrNo :: Bool -> String
+yesOrNo b = case b of
+  True -> "yes"
+  False -> "no"

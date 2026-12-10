@@ -1,0 +1,128 @@
+-- Llm -- the whole of what this assistant needs from a language model: one question, one answer; and DeepSeek, the one
+-- real model it talks to, over one POST.
+--
+-- DELIBERATELY SMALL. A system prompt and a user prompt go in, text comes out. Nothing here streams, calls tools or keeps
+-- a conversation, because the model is not the part of this program that has to be clever: it reads language and
+-- phrases decisions, and Policy.hs decides. A scene hands in a fake; Main hands in DeepSeek.
+--
+-- AN OUTAGE IS NOT A CRASH. `Left why` is a model that could not be reached, refused or answered with nothing; the plan
+-- reads it as "unavailable", and the reply falls back to the plain template -- exactly as correct, only less warm.
+--
+-- THE ADDRESS IS CODE, THE KEY IS NOT. `deepSeekEndpoint` is a constant, so where a prompt goes is reviewed like any
+-- other line of this program and cannot be redirected by configuration. The key is read from the environment variable
+-- LLM-API (or LLM_API, for shells that cannot export a hyphen) and never written anywhere: not to a log, not to output,
+-- not into a failure's message.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import Data.Bytes
+import System.Json
+import System.Fetch
+import qualified MLambda.AI.Airline.Theories.ReadingEngine as Reading
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as T
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Airline.Records
+
+-- One completion, and the model as it is after answering (a fake remembers what it was asked).
+data Asked m = Asked m (Either String String)
+
+askedModelOf :: Asked m -> m
+askedModelOf a = case a of
+  Asked m _ -> m
+
+askedAnswerOf :: Asked m -> Either String String
+askedAnswerOf a = case a of
+  Asked _ e -> e
+
+-- A LANGUAGE MODEL, as a role.
+trait Llm m where
+  complete :: m -> String -> String -> Asked m
+
+-- ── DeepSeek ────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- DeepSeek with its key.
+data DeepSeek = DeepSeek String
+
+-- Where every prompt goes. Hard-coded on purpose.
+deepSeekEndpoint :: String
+deepSeekEndpoint = "https://api.deepseek.com/chat/completions"
+
+deepSeekModel :: String
+deepSeekModel = "deepseek-chat"
+
+-- The environment variable the key is read from, and the same name for shells that cannot export a hyphen.
+keyVariable :: String
+keyVariable = "LLM-API"
+
+keyVariableAlias :: String
+keyVariableAlias = "LLM_API"
+
+-- How long a completion may take, in milliseconds.
+deepSeekPatience :: Int
+deepSeekPatience = 60000
+
+instance Llm DeepSeek where
+  complete model system user = case model of
+    DeepSeek key -> Asked model (deepSeekFetched (fetchRequestWait "POST" deepSeekEndpoint (deepSeekHeaders key) (deepSeekBody system user) deepSeekPatience))
+
+-- What the fetch came to: the status and body read, a failure said without the request (which carries the key).
+deepSeekFetched :: FetchProgress -> Either String String
+deepSeekFetched progress = case progress of
+  FetchDone response -> deepSeekRead response.frStatus (bytesAsString response.frBody)
+  FetchFailed why -> Left (strcat "DeepSeek could not be reached: " why)
+  FetchPending -> Left "DeepSeek did not answer in time."
+
+-- The headers: the key as a bearer token, and JSON.
+deepSeekHeaders :: String -> [(String, String)]
+deepSeekHeaders key = [("Authorization", strcat "Bearer " key), ("Content-Type", "application/json")]
+
+-- OPENAI-SHAPED. DeepSeek's chat API takes `model`, `messages` and `response_format`; JSON mode is asked for because
+-- both prompts want one JSON object back, and Answers still assumes the model may ignore that. The key is not in it.
+deepSeekBody :: String -> String -> String
+deepSeekBody system user = render (JObject
+  [ ("model", JString deepSeekModel)
+  , ("messages", JArray [message "system" system, message "user" user])
+  , ("response_format", JObject [("type", JString "json_object")])
+  , ("temperature", JFloat 0.2)
+  , ("stream", JBool False) ])
+
+message :: String -> String -> Json
+message role content = JObject [("role", JString role), ("content", JString content)]
+
+-- THE STATUS, NOT THE BODY: an error body can echo the request, and the request carries the key. A whole answer is
+-- the first choice's content; an answer with none is unavailable. Which statuses are an answer is Reading.hs's.
+deepSeekRead :: Int -> String -> Either String String
+deepSeekRead status body = case statusAnswered status of
+  True -> contentOf body
+  False -> Left (S.concatStr ["DeepSeek answered ", showInt status, "."])
+
+statusAnswered :: Int -> Bool
+statusAnswered status = L.elemBy strEq "answered" (answered (told Reading.shinModule [Kb.Fact "Answered" [("a1", T.int status)]]) "outcome" [] "how")
+
+contentOf :: String -> Either String String
+contentOf body = case S.isEmpty (firstContent body) of
+  True -> Left "DeepSeek answered with no content."
+  False -> Right (firstContent body)
+
+firstContent :: String -> String
+firstContent body = case parse body of
+  Right root -> case listField "choices" root of
+    choice : _ -> textField "content" (fieldOf "message" choice)
+    [] -> ""
+  Left _ -> ""
+
+-- The key from the environment: LLM-API, then LLM_API, the first that is not blank; Nothing when neither is set.
+keyFrom :: (String -> Maybe String) -> Maybe String
+keyFrom read = firstJust (L.map (\name -> unlessBlank (read name)) [keyVariable, keyVariableAlias])
+
+unlessBlank :: Maybe String -> Maybe String
+unlessBlank value = case value of
+  Just v -> blankless (S.trim v)
+  Nothing -> Nothing
+
+blankless :: String -> Maybe String
+blankless v = case S.isEmpty v of
+  True -> Nothing
+  False -> Just v

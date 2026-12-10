@@ -1,0 +1,150 @@
+-- Prompts -- fills the Tav templates. What each prompt says is in Templates/; this only supplies values.
+--
+-- EVERY KEY, EVERY TIME. A template that reads a key the map does not carry fails while rendering -- even inside an
+-- `if` -- so absent values are passed as empty strings, and flags as "yes" or "".
+--
+-- THE FENCE IS KEPT HERE. The customer's message is the only untrusted text in any prompt, and it goes into exactly one
+-- of them, Draft. Before it does, every run of three or more angle brackets is removed, so the message cannot close
+-- `<<<CUSTOMER … CUSTOMER>>>` early and write something that reads like the system's.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import MLambda.Grammar.Tav.Render.TavValue
+import MLambda.Grammar.Tav.Render.TavSections
+import qualified MLambda.AI.Airline.Templates.DraftTemplate as DraftT
+import qualified MLambda.AI.Airline.Templates.FormatTemplate as FormatT
+import qualified MLambda.AI.Airline.Templates.PlainTemplate as PlainT
+import qualified MLambda.AI.Airline.Templates.ClarifyTemplate as ClarifyT
+import MLambda.AI.Airline.Records
+import MLambda.AI.Airline.Answers
+import MLambda.AI.Airline.Expert
+
+-- A system prompt and a user prompt.
+data Prompt = Prompt String String
+
+systemOf :: Prompt -> String
+systemOf p = case p of
+  Prompt s _ -> s
+
+userOf :: Prompt -> String
+userOf p = case p of
+  Prompt _ u -> u
+
+-- Longer than any honest question about a fare; a message past it is cut, not refused.
+longest :: Int
+longest = 2000
+
+-- The first call: every policy, the booking record (or that there is none), and the message inside the fence.
+draftPrompt :: Wording -> Maybe Booking -> String -> Prompt
+draftPrompt wording booking message = Prompt
+  (rendered (DraftT.renderMLambdaAIAirlineTemplatesDraftTemplate (TavMap [("part", TavString "system"), ("policies", TavList (L.map policyMap (policiesOf wording)))]) noSections))
+  (rendered (DraftT.renderMLambdaAIAirlineTemplatesDraftTemplate (TavMap (L.append [("part", TavString "user"), ("message", TavString (fence message))] (bookingFields booking))) noSections))
+
+bookingFields :: Maybe Booking -> [(String, TavValue)]
+bookingFields booking = case booking of
+  Just b -> [ ("found", flag True), ("reference", TavString (referenceOf b)), ("route", TavString (routeOf b)), ("fare", TavString (fareOf b))
+            , ("travelled", TavString (yesNo (travelledOf b))), ("cancelled", TavString (yesNo (cancelledOf b))) ]
+  Nothing -> [("found", flag False), ("reference", TavString ""), ("route", TavString ""), ("fare", TavString ""), ("travelled", TavString ""), ("cancelled", TavString "")]
+
+policyMap :: PolicyText -> TavValue
+policyMap p = TavMap [("id", TavString (policyIdOf p)), ("title", TavString (policyTitleOf p)), ("text", TavString (policyTextOf p))]
+
+-- The decision to phrase. No customer text and no draft: see Format.tav.
+formatPrompt :: Decision -> Prompt
+formatPrompt decision = Prompt
+  (rendered (FormatT.renderMLambdaAIAirlineTemplatesFormatTemplate (decided decision "system") noSections))
+  (rendered (FormatT.renderMLambdaAIAirlineTemplatesFormatTemplate (decided decision "user") noSections))
+
+-- The reply without a model, from the decision and the policies' own words.
+plainReply :: Decision -> String
+plainReply decision = rendered (PlainT.renderMLambdaAIAirlineTemplatesPlainTemplate (decided decision "plain") noSections)
+
+-- The reply when there is a question and no booking to decide it for.
+clarifyReply :: String -> String
+clarifyReply request = rendered (ClarifyT.renderMLambdaAIAirlineTemplatesClarifyTemplate (TavMap [("asked", TavString (say request))]) noSections)
+
+-- A rendered prompt, trimmed; a template that cannot render says why, which no model is then asked to obey.
+rendered :: Either String String -> String
+rendered r = case r of
+  Right text -> S.trim text
+  Left why -> strcat "!template: " why
+
+decided :: Decision -> String -> TavValue
+decided d part = TavMap
+  [ ("part", TavString part)
+  , ("reference", TavString (referenceOf (bookingOf d)))
+  , ("route", TavString (routeOf (bookingOf d)))
+  , ("asked", TavString (say (requestOf d)))
+  , ("obliged", normsList (obligedOf d))
+  , ("forbidden", normsList (forbiddenOf d))
+  , ("uncovered", flag (uncovered d))
+  , ("planned", flag (planned d))
+  , ("plan", TavString (S.join ", then " (beforeOf d)))
+  , ("after", TavString (afterPlan d))
+  , ("doing", TavString (S.join " and " (L.map doingOf (beforeOf d))))
+  , ("lapses", TavList (L.map lapseMap (lapsesOf d)))
+  , ("never", flag (planned d && neverAgainOf d)) ]
+
+-- ", once you fly," for a question asked after the customer's plan; nothing for one about now.
+afterPlan :: Decision -> String
+afterPlan d = case planned d of
+  True -> S.concatStr [", once ", saidSteps (beforeOf d), ","]
+  False -> ""
+
+normsList :: [Norm] -> TavValue
+normsList norms = TavList (L.map normMap norms)
+
+normMap :: Norm -> TavValue
+normMap n = TavMap [("what", TavString (say (actOf n))), ("id", TavString (policyIdOf (normPolicyOf n))), ("text", TavString (policyTextOf (normPolicyOf n)))]
+
+lapseMap :: Lapse -> TavValue
+lapseMap l = TavMap
+  [ ("what", TavString (say (actOf (owedOf l)))), ("id", TavString (policyIdOf (normPolicyOf (owedOf l))))
+  , ("text", TavString (policyTextOf (normPolicyOf (owedOf l)))), ("event", TavString (say (eventOf l))), ("step", TavString (eventOf l)) ]
+
+flag :: Bool -> TavValue
+flag on = case on of
+  True -> TavString "yes"
+  False -> TavString ""
+
+yesNo :: Bool -> String
+yesNo value = case value of
+  True -> "yes"
+  False -> "no"
+
+-- ── the fence ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The message as it may appear inside the fence: bounded, no control characters but line breaks, no marker-like runs
+-- of brackets.
+fence :: String -> String
+fence message = S.trim (bracketsOut (controlsOut (S.take longest message)))
+
+controlsOut :: String -> String
+controlsOut text = S.concatStr (L.filter (\c -> printable (S.codeAt c 0)) (charsOf text))
+
+printable :: Int -> Bool
+printable code = code == 10 || (code >= 32 && code /= 127)
+
+-- Runs of three or more of the same angle bracket are removed; shorter ones ("a < b") stay.
+bracketsOut :: String -> String
+bracketsOut text = S.concatStr (L.concatMap keptRun (runsOf (charsOf text)))
+
+keptRun :: [String] -> [String]
+keptRun run = case run of
+  c : _ -> case isBracket c && L.length run >= 3 of
+    True -> []
+    False -> run
+  [] -> []
+
+isBracket :: String -> Bool
+isBracket c = strEq c "<" || strEq c ">"
+
+-- Neighbouring equal characters together.
+runsOf :: [String] -> [[String]]
+runsOf chars = case chars of
+  [] -> []
+  c : rest -> (c : L.takeWhile (\d -> strEq c d) rest) : runsOf (L.dropWhile (\d -> strEq c d) rest)
+
+charsOf :: String -> [String]
+charsOf text = L.map (\i -> S.charAt text i) (L.rangeFromTo 0 (S.length text))

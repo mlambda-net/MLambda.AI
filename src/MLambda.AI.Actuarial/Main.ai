@@ -1,0 +1,133 @@
+-- Main -- the capstone: one real house, three agents, one verdict, and a reserve that may refuse to exist. The fits
+-- compute with tensors, so the GPU is installed first (Hilbert.Host: the machine's GPU through Fusion).
+--   aleph build --project <this folder> -o <program>; <program>
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import Data.Float.RoundTrip
+import MLambda.Hilbert.Tensor.Install
+import qualified MLambda.AI.Actuarial.Formulas.House as H
+import qualified MLambda.AI.Actuarial.Formulas.Condition as C
+import qualified MLambda.AI.Actuarial.Formulas.Reserve as R
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Actuarial.Texts as Texts
+import MLambda.AI.Actuarial.Purchase
+
+main :: Int
+main = case installTensor of
+  installed -> case houses of
+    Left e -> printed 1 [strcat "The corpus could not be read: " e]
+    Right h -> case subjectOf (salesOf h) of
+      Nothing -> printed 1 ["The subject sale is not in the corpus."]
+      Just subject -> printed 0 (report (salesOf h) subject)
+
+-- The tolerated chance of ever being ruined, and the claims the reserve is sized against: ASSUMED for the scenario.
+toleratedRuin :: Float
+toleratedRuin = 0.05
+
+claimRate :: Float
+claimRate = 0.5
+
+report :: [Sale] -> Sale -> [String]
+report sales subject =
+  let appraisal = appraised sales subject in
+  let valuationSays = intendsOf ValuationAgent appraisal in
+  let conditionSays = intendsOf ConditionAgent appraisal in
+  let creditSays = intendsOf CreditAgent appraisal in
+  let says = L.concat [said (panelName ValuationAgent) "this" valuationSays, said (panelName ConditionAgent) "this" conditionSays, said (panelName CreditAgent) "this" creditSays] in
+  L.concat
+    [ [ "Reading 2 930 sales and fitting what the corpus says a house is worth...", ""
+      , S.concatStr ["The house   quality ", whole (qualityOf subject), ", ", whole (livingOf subject), " sq ft, ", whole (ageOf subject), " years old, condition rated ", whole (conditionOf subject)]
+      , S.concatStr ["            sold for ", money (priceOf subject), " — asked here at 10% more: ", money (askingOf subject)], ""
+      , S.concatStr ["  ValuationAgent   fair value ", money (fairOf appraisal), ", spread ", money (spreadOfAppraisal appraisal)]
+      , S.concatStr ["                   asking is ", signed (excessOf appraisal), " spreads over                     intends ", dashed valuationSays]
+      , S.concatStr ["  ConditionAgent   rated ", whole (conditionOf subject), ", ", whole (C.pointsBelowTypical (conditionOf subject)), " points below typical × ", money (perPointOf appraisal), " a point"]
+      , S.concatStr ["                   repair exposure ", money (exposureOf appraisal), "                            intends ", dashed conditionSays]
+      , S.concatStr ["  CreditAgent      loan-to-value ", percent 1 (ltvOf appraisal), ", rate ", percent 2 (rateOfAppraisal appraisal), ", default chance ", percent 2 (chanceOf appraisal)]
+      , S.concatStr ["                   loss if it defaults ", money (lossOf appraisal), "                          intends ", dashed creditSays]
+      , "                   ⚠ THIS LOAN IS SYNTHESISED. houses.csv has no mortgages: the loan-to-value"
+      , "                     and rate are invented from the price and a seed, and the hazard coefficients"
+      , "                     are declared, not fitted. This line demonstrates a method and measures nothing.", ""
+      , S.concatStr ["  Adjudicator      ", dashed (ruling "this" says), vetoNote (ruling "this" says)]
+      , "                   The three disagree, and that is the design: each is right about its own question.", ""
+      , "Had the purchase gone ahead anyway, what would it take to carry it? The claims against the buyer are"
+      , "the repair exposure and the default loss together; the claim rate and the buyer's yearly set-aside are"
+      , "ASSUMED for this scenario, not measured.", "" ]
+    , L.concatMap (\setAside -> reserveLines setAside (exposureOf appraisal + lossOf appraisal)) [30000.0, 20000.0]
+    , [ "And what the kernel proves as this runs:" ]
+    , verdicts shelf "Adjudicator"
+    , verdicts shelf "Risk" ]
+
+vetoNote :: [String] -> String
+vetoNote ruled = case ruled of
+  ["Walk"] -> " — one agent seeing ruin outranks two seeing a bargain."
+  _ -> "."
+
+-- THE REFUSAL: below the loading, ruin is certain and the formula would answer infinity. Neither a large number nor
+-- infinity is the truth, so no number is printed.
+reserveLines :: Float -> Float -> [String]
+reserveLines setAside meanClaim =
+  let loading = R.loadingOf setAside claimRate meanClaim in
+  L.append
+    [ S.concatStr ["  set aside ", money setAside, " a year against claims of ", money meanClaim, " arriving ", showFixed 1 claimRate, " a year:  loading ", percent 1 loading] ]
+    (case loading > 0.0 of
+      False ->
+        [ "    NO RESERVE IS REPORTED. The set-aside does not beat the expected claims, so ruin is certain"
+        , "    however much is held back — and any figure printed here would be a comfortable lie.", "" ]
+      True ->
+        let reserve = R.reserveFor setAside claimRate meanClaim toleratedRuin in
+        [ S.concatStr ["    reserve ", money reserve, " keeps the chance of EVER running dry at or below ", percent 0 toleratedRuin]
+        , S.concatStr ["    (Lundberg bound at that reserve: ", percent 2 (R.ruinBound reserve setAside claimRate meanClaim), ")."]
+        , "    A simulation could only say ruin had not happened YET; the bound is the answer to 'ever'.", "" ])
+
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+-- ── as text ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+whole :: Float -> String
+whole v = showInt (F.floatToInt (F.round v))
+
+-- Dollars to the dollar, the thousands grouped: $156,500.
+money :: Float -> String
+money v = strcat "$" (grouped (F.floatToInt (F.round v)))
+
+grouped :: Int -> String
+grouped n = case n < 1000 of
+  True -> showInt n
+  False -> S.concatStr [grouped (n / 1000), ",", threeDigits (n - (n / 1000) * 1000)]
+
+threeDigits :: Int -> String
+threeDigits n = case n < 10 of
+  True -> strcat "00" (showInt n)
+  False -> case n < 100 of
+    True -> strcat "0" (showInt n)
+    False -> showInt n
+
+percent :: Int -> Float -> String
+percent places v = strcat (showFixed places (v * 100.0)) "%"
+
+signed :: Float -> String
+signed v = case v < 0.0 of
+  True -> showFixed 2 v
+  False -> strcat "+" (showFixed 2 v)
+
+dashed :: [String] -> String
+dashed values = case values of
+  [] -> "—"
+  _ -> S.join ", " values
+
+-- The lines printed, then the code the process ends with.
+printed :: Int -> [String] -> Int
+printed code lines = case L.foldl (\n l -> said' n l) 0 lines of
+  _ -> endedWith code
+
+said' :: Int -> String -> Int
+said' n line = case putStrLn line of
+  _ -> n + 1
+
+endedWith :: Int -> Int
+endedWith code = case code of
+  0 -> 0
+  _ -> exitWith code

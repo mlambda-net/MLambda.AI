@@ -1,0 +1,308 @@
+-- Desk -- one customer message in, one reply out, and every step of it answerable to the policy book.
+--
+-- THE ORDER OF A REPLY.
+--   1. The model reads the message and drafts a reply (Draft.tav). Nobody sees the draft.
+--   2. The booking is looked up by reference, from the records -- not from the model.
+--   3. The agent (Assistant.ha) decides the kind of reply: answer, ask for a booking, or decline.
+--   4. To answer, the policy expert (Policy.hs) derives the norms -- what the airline is obliged and forbidden to do for
+--      this booking, at the moment the customer would ask, after any steps they plan to take first, and which of
+--      today's obligations those steps would end -- and the plan (Reply.hk) runs: review the draft's promise under
+--      CHAT-1, ask the model to phrase the norms (Format.tav), judge that phrasing's promise too, fall back to the plain
+--      wording (Plain.tav) if it fails, and print -- with every norm the reply rests on.
+--
+-- WHAT THE MODEL CAN GET WRONG, AND WHAT THAT COSTS. It can misread the request: the customer gets a reply about the
+-- wrong remedy, still correct for their booking. It can draft or phrase a promise the book does not oblige the airline
+-- to give: making it violates CHAT-1, so it is withheld and the plain wording goes out. It can be unavailable: the plain
+-- wording goes out. What it cannot do is commit the airline to anything, which is what went wrong in Moffatt v. Air
+-- Canada.
+--
+-- AND WHAT IS STILL TRUSTED. `promise` is the model's own account of what its text commits to. A model that wrote "your
+-- refund is approved" and declared `"promise": "nothing"` would pass the check. That is why the phrasing call never sees
+-- the customer's words: the only text that could talk the model into lying is kept out of the call whose words are
+-- shown.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.AI.Airline.Agents.AssistantEngine as Mind
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Airline.Records
+import MLambda.AI.Airline.Answers
+import MLambda.AI.Airline.Expert
+import MLambda.AI.Airline.Llm
+import MLambda.AI.Airline.Prompts
+import MLambda.AI.Airline.Steps
+
+-- ── a reply ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- What the customer was told, on what grounds, and how the reply was made: its outcome ("Answered", "Clarified" or
+-- "Declined"), its text, the norms it rests on, the review's lines, the plan's commands and the plan's beliefs.
+data Reply = Reply String String [Norm] [String] [String] [String]
+
+outcomeOf :: Reply -> String
+outcomeOf r = case r of
+  Reply o _ _ _ _ _ -> o
+
+replyTextOf :: Reply -> String
+replyTextOf r = case r of
+  Reply _ t _ _ _ _ -> t
+
+citedOf :: Reply -> [Norm]
+citedOf r = case r of
+  Reply _ _ n _ _ _ -> n
+
+reviewOf :: Reply -> [String]
+reviewOf r = case r of
+  Reply _ _ _ v _ _ -> v
+
+stepsOf :: Reply -> [String]
+stepsOf r = case r of
+  Reply _ _ _ _ s _ -> s
+
+beliefsOf :: Reply -> [String]
+beliefsOf r = case r of
+  Reply _ _ _ _ _ b -> b
+
+-- One turn: the reply, the counter as it is after, and the lines it printed.
+data Turn c = Turn Reply c [String]
+
+turnReplyOf :: Turn c -> Reply
+turnReplyOf t = case t of
+  Turn r _ _ -> r
+
+turnAfterOf :: Turn c -> c
+turnAfterOf t = case t of
+  Turn _ c _ -> c
+
+turnPrintedOf :: Turn c -> [String]
+turnPrintedOf t = case t of
+  Turn _ _ p -> p
+
+-- A COUNTER THAT ANSWERS CUSTOMERS, as a role.
+trait Counter c where
+  handle :: c -> String -> Turn c
+
+-- The desk: its model, the policy book's wording, the bookings, a question still waiting for its booking reference,
+-- and how many answers it has given.
+data Desk m = Desk m Wording Bookings (Maybe String) Int
+
+-- A desk with no question waiting.
+openDesk :: m -> Wording -> Bookings -> Desk m
+openDesk model wording bookings = Desk model wording bookings Nothing 0
+
+deskModelOf :: Desk m -> m
+deskModelOf d = case d of
+  Desk m _ _ _ _ -> m
+
+-- Who the desk is to its agent.
+self :: String
+self = "desk"
+
+instance Llm m => Counter (Desk m) where
+  handle desk message = case desk of
+    Desk model wording bookings pending turns ->
+      let said = waitingWith pending message in
+      let booking = findIn bookings said in
+      case drafted model wording booking said of
+        Drafted after draft why ->
+          let mind = told Mind.shinModule (believing (inScope draft) (isJustBooking booking)) in
+          chosen (Desk after wording bookings pending turns) said booking draft why (answered mind "reasons" [self] "reason") (answered mind "intentions" [self] "plan")
+
+-- The question waiting for its reference, with the message that may carry it.
+waitingWith :: Maybe String -> String -> String
+waitingWith pending message = case pending of
+  Just earlier -> S.concatStr [earlier, "\n", message]
+  Nothing -> message
+
+isJustBooking :: Maybe Booking -> Bool
+isJustBooking b = case b of
+  Just _ -> True
+  Nothing -> False
+
+-- What the agent believes about the message: it desires an answer, listens, and knows whether the book covers the
+-- request and whether a booking was found. The model's reading is never consulted here.
+believing :: Bool -> Bool -> [Kb.Fact]
+believing covered found =
+  [ row "Desire" [self, "Answered"], row "Attention" [self, "Listening"]
+  , row "Topic" [self, inOut covered], row "Booking" [self, yesNo found] ]
+
+inOut :: Bool -> String
+inOut covered = case covered of
+  True -> "in"
+  False -> "out"
+
+-- AN HONEST FAILURE IS A REPLY: given up, with the agent's reason. Otherwise the kind of reply the agent intends.
+chosen :: Llm m => Desk m -> String -> Maybe Booking -> Draft -> String -> [String] -> [String] -> Turn (Desk m)
+chosen desk said booking draft why reasons plans = case reasons of
+  reason : _ -> declined desk reason
+  [] -> intended desk said booking draft why plans
+
+intended :: Llm m => Desk m -> String -> Maybe Booking -> Draft -> String -> [String] -> Turn (Desk m)
+intended desk said booking draft why plans = case (plans, booking) of
+  ("Answer" : _, Just b) -> answering desk b draft why
+  ("Clarify" : _, _) -> clarifying desk said draft
+  _ -> declined desk "Assistant.ha licensed no reply and gave no reason; the agent is incomplete."
+
+declined :: Desk m -> String -> Turn (Desk m)
+declined desk reason = Turn (Reply "Declined" reason [] [] [] []) (withPending desk Nothing) (printedReply reason [] [] [])
+
+withPending :: Desk m -> Maybe String -> Desk m
+withPending desk pending = case desk of
+  Desk m w b _ t -> Desk m w b pending t
+
+-- ── the draft ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The first call's draft, the model after it, and why the model's answer could not be used (when it could not).
+data Drafted m = Drafted m Draft String
+
+drafted :: Llm m => m -> Wording -> Maybe Booking -> String -> Drafted m
+drafted model wording booking said = case draftPrompt wording booking said of
+  Prompt system user -> case complete model system user of
+    Asked after (Right answer) -> Drafted after (fromMaybe (draftGuessed said) (draftParsed answer)) "its answer held no JSON object"
+    Asked after (Left why) -> Drafted after (draftGuessed said) why
+
+-- ── clarifying: no booking, so nothing to decide ────────────────────────────────────────────────────────────
+
+-- The clarifying host: the request asked about, the reply so far, and what it printed.
+data ClarifyHost = ClarifyHost String String [String]
+
+instance PlanHost ClarifyHost where
+  serve host command = case host of
+    ClarifyHost request text printed -> case command of
+      "ask" -> Served "done" (ClarifyHost request (clarifyReply request) printed)
+      "print" -> Served "done" (ClarifyHost request text (printedReply text [] [] []))
+      _ -> Failed (unknownCommand command)
+
+clarifying :: Desk m -> String -> Draft -> Turn (Desk m)
+clarifying desk said draft =
+  let run = runPlan "ClarifySteps" (ClarifyHost (draftRequestOf draft) "" []) in
+  case runHostOf run of
+    ClarifyHost _ text printed -> Turn (Reply "Clarified" text [] [] (runStepsOf run) (runBeliefsOf run)) (withPending desk (Just said)) printed
+
+-- ── answering ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The answering host: the model, the book, the decision, the draft, why the model's last answer could not be used, the
+-- reply so far, the norms cited, the review's lines and what it printed.
+data AnswerHost m = AnswerHost m PolicyExpert Decision Draft String String [Norm] [String] [String]
+
+instance Llm m => PlanHost (AnswerHost m) where
+  serve host command = case command of
+    "review" -> reviewed host
+    "format" -> formatted host
+    "fallback" -> Served "done" (withText host (plainReply (hostDecisionOf host)))
+    "print" -> Served "done" (printing host)
+    _ -> Failed (unknownCommand command)
+
+answering :: Llm m => Desk m -> Booking -> Draft -> String -> Turn (Desk m)
+answering desk booking draft why = case desk of
+  Desk model wording bookings _ turns ->
+    let expert = PolicyExpert wording in
+    let decision = decide expert (strcat "turn-" (showInt (turns + 1))) booking (draftRequestOf draft) (draftBereavementOf draft) (draftBeforeOf draft) in
+    let cited = L.concat [forbiddenOf decision, obligedOf decision, L.map owedOf (lapsesOf decision)] in
+    let run = runPlan "AnswerSteps" (AnswerHost model expert decision draft why (plainReply decision) cited [] []) in
+    case runHostOf run of
+      AnswerHost after _ _ _ _ text norms review printed ->
+        Turn (Reply "Answered" text norms (L.reverse review) (runStepsOf run) (runBeliefsOf run)) (Desk after wording bookings Nothing (turns + 1)) printed
+
+hostDecisionOf :: AnswerHost m -> Decision
+hostDecisionOf h = case h of
+  AnswerHost _ _ d _ _ _ _ _ _ -> d
+
+withText :: AnswerHost m -> String -> AnswerHost m
+withText h text = case h of
+  AnswerHost m e d r w _ n v p -> AnswerHost m e d r w text n v p
+
+-- A line for the review.
+noted :: AnswerHost m -> String -> AnswerHost m
+noted h line = case h of
+  AnswerHost m e d r w t n v p -> AnswerHost m e d r w t n (line : v) p
+
+-- A promise withheld: the review says why, and the norm it broke is cited (once).
+withheld :: AnswerHost m -> Norm -> String -> AnswerHost m
+withheld h broken line = case noted h line of
+  AnswerHost m e d r w t n v p -> AnswerHost m e d r w t (citedOnce n broken) v p
+
+citedOnce :: [Norm] -> Norm -> [Norm]
+citedOnce norms norm = case L.anyP (\n -> sameNorm n norm && strEq (whenOf n) (whenOf norm)) norms of
+  True -> norms
+  False -> L.append norms [norm]
+
+-- REVIEW COMES BEFORE FORMAT: the draft's promise is judged under CHAT-1 at the moment the customer would ask.
+reviewed :: AnswerHost m -> Served (AnswerHost m)
+reviewed host = case host of
+  AnswerHost m expert decision draft why _ _ _ _ -> case draftFromModel draft of
+    False -> Served "unavailable" (noted host (S.concatStr ["The model gave no usable draft (", withoutStop why, "), so the request was read from its words and nothing was drafted."]))
+    True -> case violatedBy expert decision (draftPromiseOf draft) of
+      Just broken -> Served "overruled" (withheld host broken (S.concatStr ["The model's draft promised ", say (draftPromiseOf draft), ", which the airline is not obliged to give for booking ", referenceOf (bookingOf decision), " ", whenOf broken, "; promising it violates ", policyIdOf (normPolicyOf broken), ". The draft was withheld."]))
+      Nothing -> Served "upheld" (noted host (upheldLine (draftPromiseOf draft)))
+
+upheldLine :: String -> String
+upheldLine promise = case promise of
+  "nothing" -> "The model's draft promised nothing, so it violated no norm."
+  _ -> S.concatStr ["The model's draft promised ", say promise, ", which the airline is obliged to give."]
+
+-- AND FORMAT IS CHECKED TOO: the model phrases the decision, and a phrasing that promises what the book does not grant
+-- -- or no phrasing at all -- leaves the plain wording.
+formatted :: Llm m => AnswerHost m -> Served (AnswerHost m)
+formatted host = case host of
+  AnswerHost m expert decision draft why text norms review printed -> case formatPrompt decision of
+    Prompt system user -> case complete m system user of
+      Asked after (Left outage) -> phrasingUnavailable (AnswerHost after expert decision draft outage text norms review printed)
+      Asked after (Right answer) -> phrased (AnswerHost after expert decision draft "its answer held no reply" text norms review printed) (phrasingParsed answer)
+
+phrasingUnavailable :: AnswerHost m -> Served (AnswerHost m)
+phrasingUnavailable host = case host of
+  AnswerHost _ _ _ _ why _ _ _ _ -> Served "unavailable" (noted host (S.concatStr ["The model could not phrase the reply (", withoutStop why, "), so the plain wording was used."]))
+
+phrased :: AnswerHost m -> Maybe Phrasing -> Served (AnswerHost m)
+phrased host phrasing = case phrasing of
+  Nothing -> phrasingUnavailable host
+  Just p -> case violatedBy (hostExpertOf host) (hostDecisionOf host) (phrasingPromiseOf p) of
+    Just breach -> Served "overruled" (withheld host breach (S.concatStr ["The model's wording promised ", say (phrasingPromiseOf p), ", which violates ", policyIdOf (normPolicyOf breach), ", so the plain wording was used."]))
+    Nothing -> Served "formatted" (withText host (phrasingReplyOf p))
+
+hostExpertOf :: AnswerHost m -> PolicyExpert
+hostExpertOf h = case h of
+  AnswerHost _ e _ _ _ _ _ _ _ -> e
+
+printing :: AnswerHost m -> AnswerHost m
+printing h = case h of
+  AnswerHost m e d r w t n v p -> AnswerHost m e d r w t n v (printedReply t n (timing d) (L.reverse v))
+
+-- ── what is printed ─────────────────────────────────────────────────────────────────────────────────────────
+
+-- The reply, every norm it rests on, what time does to it, and the review.
+printedReply :: String -> [Norm] -> [String] -> [String] -> [String]
+printedReply text norms timed review = L.concat
+  [ [strcat "Assistant: " text]
+  , L.map normLine norms
+  , L.map (\l -> strcat "  time    " l) timed
+  , L.map (\l -> strcat "  review  " l) review
+  , [""] ]
+
+normLine :: Norm -> String
+normLine n = S.concatStr ["  policy  ", padded 6 (policyIdOf (normPolicyOf n)), "  ", padded 28 (written n), "  ", padded 16 (whenOf n), "  ", policyTitleOf (normPolicyOf n)]
+
+-- What time does to the answer, as temporal logic says it -- only when the customer described a plan.
+timing :: Decision -> [String]
+timing d = case planned d of
+  False -> []
+  True -> L.append (L.map lapseLine (lapsesOf d)) (neverLine d)
+
+lapseLine :: Lapse -> String
+lapseLine l = S.concatStr [written (owedOf l), " holds until ", say (eventOf l), " (", policyIdOf (normPolicyOf (owedOf l)), "): O ", actOf (owedOf l), " U ", eventOf l, "."]
+
+neverLine :: Decision -> [String]
+neverLine d = case neverAgainOf d of
+  True -> [S.concatStr ["after ", saidSteps (beforeOf d), ", ", say (requestOf d), " is never owed again: G ¬O ", requestOf d, "."]]
+  False -> []
+
+withoutStop :: String -> String
+withoutStop text = case S.endsWith "." text of
+  True -> withoutStop (S.take (S.length text - 1) text)
+  False -> text
+
+unknownCommand :: String -> String
+unknownCommand command = S.concatStr ["Reply.hk sent '", command, "', which this desk does not know how to do."]

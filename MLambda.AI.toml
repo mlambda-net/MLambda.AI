@@ -5,7 +5,7 @@
 family = "git@github.com:mlambda-net/MLambda.Genesis.git"
 kind = "library"
 
-# MLambda.AI.Maths.Scenes.Gpu and MLambda.AI.ML.Scenes.Gpu hold what the samples compute over tensors, on the machine's GPU through Fusion (Hilbert.Host):
+# MLambda.AI.Maths.Scenes.Gpu, MLambda.AI.ML.Scenes.Gpu, MLambda.AI.Learning.Scenes.Gpu and MLambda.AI.Actuarial.Scenes.Gpu hold what the samples compute over tensors, on the machine's GPU through Fusion (Hilbert.Host):
 # a CPU runner has no device, so CI leaves them out; each is built with `aleph build --test` and run by hand.
 [ci]
-skip = "MLambda.AI.Maths.Scenes.Gpu MLambda.AI.ML.Scenes.Gpu"
+skip = "MLambda.AI.Maths.Scenes.Gpu MLambda.AI.ML.Scenes.Gpu MLambda.AI.Learning.Scenes.Gpu MLambda.AI.Actuarial.Scenes.Gpu"

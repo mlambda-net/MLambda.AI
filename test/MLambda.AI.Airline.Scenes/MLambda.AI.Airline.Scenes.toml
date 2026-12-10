@@ -1,0 +1,25 @@
+# MLambda.AI.Airline.Scenes -- the airline assistant (MLambda.AI.Airline) in Dream: the norms rules/Policy.hs derives,
+# the kind of reply agents/Assistant.ha licenses, the order plans/Reply.hk keeps, what the Tav prompts carry and keep
+# out, how a model's answer is read, DeepSeek's one POST without the network, whole replies made with a model that is
+# right, wrong, compromised or absent, the session the video shows, and the theorems of rules/Policy.hp, judged by the
+# prover as each scene runs. Every .dm under Scenes/ becomes AI.Airline.Suites.<Stem> before each build; `aleph test`
+# runs them.
+[package]
+name    = "mlambda-ai-airline-scenes"
+version = "0.1.0"
+namespace = "MLambda.AI.Airline.Scenes"
+test    = "test"
+
+[dependencies]
+mlambda-dream-runtime = "*"
+mlambda-shin-runtime  = "*"
+mlambda-ai-logic      = { path = "../../src/MLambda.AI.Logic" }
+mlambda-ai-airline    = { path = "../../src/MLambda.AI.Airline" }
+
+[generate.scenes]
+generator = "mlambda-dream"
+scenes    = "Scenes"
+namespace = "AI.Airline.Suites"
+
+[generators]
+mlambda-dream = "*"

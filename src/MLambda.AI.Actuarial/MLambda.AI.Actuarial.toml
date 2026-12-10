@@ -1,0 +1,83 @@
+# MLambda.AI.Actuarial -- three agents disagreeing about one house purchase, an adjudicator reconciling them, and a
+# reserve from ruin theory: every dialect of the other samples spent on one decision. The corpus is data/houses.csv
+# (2 930 Ames sales, carried inside the package), read by formulas/House.hb's frame; the fits and the hazard are
+# formulas/*.hb, computed by Hilbert.Tensor on the machine's GPU through Fusion (Hilbert.Host); the agents are
+# agents/*.ha; the veto is rules/Adjudicator.hs; the prover judges rules/*.hp as the sample runs.
+#   aleph build --project <this folder> -o <program>; <program>
+[package]
+name    = "mlambda-ai-actuarial"
+version = "0.1.0"
+namespace = "MLambda.AI.Actuarial"
+
+[dependencies]
+mlambda-hilbert-runtime        = "*"
+mlambda-hilbert-host           = "*"
+mlambda-hilbert-tensor         = "*"
+mlambda-hilbert-tensor-runtime = "*"
+mlambda-shin-runtime           = "*"
+mlambda-grammar-hilbert        = "*"
+mlambda-math-proof             = "*"
+mlambda-math-theories          = "*"
+mlambda-math-theories-kernel   = "*"
+mlambda-ai-logic               = { path = "../MLambda.AI.Logic" }
+
+# The corpus's frame and the models over it, each file its module MLambda.AI.Actuarial.Formulas.<File>.
+[generate.formulas]
+generator = "mlambda-hilbert-compiler"
+input     = "formulas"
+namespace = "MLambda.AI.Actuarial.Formulas"
+preludes  = "@mlambda-hilbert-compiler/Prelude"
+
+# ONE AGENT A GENERATE: each agent its own engine, MLambda.AI.Actuarial.Agents.<Agent>Engine.
+[generate.valuation]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/ValuationAgent.ha"
+namespace = "MLambda.AI.Actuarial.Agents"
+
+[generate.condition]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/ConditionAgent.ha"
+namespace = "MLambda.AI.Actuarial.Agents"
+
+[generate.credit]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/CreditAgent.ha"
+namespace = "MLambda.AI.Actuarial.Agents"
+
+# The panel: the veto as a theory's engine, MLambda.AI.Actuarial.Theories.AdjudicatorEngine.
+[generate.adjudicator]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Adjudicator.hs"
+namespace = "MLambda.AI.Actuarial.Theories"
+
+# What a risk agent's judgement means: Risk's own engine, MLambda.AI.Actuarial.Theories.RiskEngine (acceptable offers,
+# and an agent that contradicts itself).
+[generate.risk]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Risk.hs"
+namespace = "MLambda.AI.Actuarial.Theories"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/*.hp and *.hs), carried as MLambda.AI.Actuarial.Texts.texts.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Actuarial.Texts"
+binding   = "texts"
+
+# THE CORPUS, carried inside the package as MLambda.AI.Actuarial.Corpus.corpus: the program reads no file at run time,
+# wherever it is started from.
+[generate.corpus]
+generator = "mlambda-hilbert-embed"
+input     = "data"
+module    = "MLambda.AI.Actuarial.Corpus"
+binding   = "corpus"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed    = "*"
+
+# THE FITS COMPUTE ON THE GPU, through Fusion (Hilbert.Host). On Linux the program is linked against the system's glibc,
+# so Fusion can open the vendor's driver (libcuda, libvulkan) as it runs; a static musl program, or `aleph run` (the
+# JIT, in the compiler's own musl process), cannot. Build it, then run it.
+[platform.linux]
+link = "dynamic"
