@@ -1,0 +1,237 @@
+-- Purchase -- one real house, three agents, one verdict, and a reserve that may refuse to exist. IF A LINE HERE LOOKS
+-- LIKE MATHEMATICS, IT IS IN THE WRONG FILE: the fits, the hazard and the ruin theory are formulas/*.hb (computed by
+-- Hilbert.Tensor), the agents agents/*.ha, the veto rules/Adjudicator.hs. This file reads the corpus, lays out the rows
+-- each fit is asked about, scales each model's answer into the integers an agent believes, and collects what the agents
+-- intend.
+--
+-- THE HOUSE IS REAL: a sale from houses.csv -- quality 6, 1 478 square feet, 52 years old, rated 3 for condition, sold for
+-- $156 500 -- found by searching the corpus for a house the three agents genuinely disagree about, and asked at 10% over
+-- what it sold for. THE LOAN IS NOT REAL (formulas/Credit.hb), and every line that depends on it says so.
+import Prelude
+import Data.Either
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified Math.Float as F
+import qualified MLambda.Hilbert.Tensor.Tensor as T
+import MLambda.Hilbert.Runtime.Frame
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as Tm
+import qualified MLambda.AI.Actuarial.Formulas.House as H
+import qualified MLambda.AI.Actuarial.Formulas.Valuation as V
+import qualified MLambda.AI.Actuarial.Formulas.Condition as C
+import qualified MLambda.AI.Actuarial.Formulas.Credit as K
+import qualified MLambda.AI.Actuarial.Agents.ValuationagentEngine as Valuer
+import qualified MLambda.AI.Actuarial.Agents.ConditionagentEngine as Inspector
+import qualified MLambda.AI.Actuarial.Agents.CreditagentEngine as Underwriter
+import qualified MLambda.AI.Actuarial.Theories.AdjudicatorEngine as Panel
+import qualified MLambda.AI.Actuarial.Corpus as Corpus
+import MLambda.AI.Logic.Asking
+
+-- ── the corpus ──────────────────────────────────────────────────────────────────────────────────────────────
+
+-- The 2 930 sales, read by House.hb's frame from the copy carried in the package.
+houses :: Either String H.House
+houses = case L.find (\f -> strEq (fst' f) "houses.csv") Corpus.corpus of
+  Nothing -> Left "the package carries no houses.csv"
+  Just f -> case parseCsv "houses.csv" (snd' f) of
+    Left e -> Left e
+    Right csv -> H.houseColumns csv
+
+-- One sale as the fits see it: quality, living area, age, condition rating and price.
+data Sale = Sale Float Float Float Float Float
+
+salesOf :: H.House -> [Sale]
+salesOf h = salesFrom (T.valuesOf (H.houseQuality h)) (T.valuesOf (H.houseLiving h)) (T.valuesOf (H.houseHouseAge h)) (T.valuesOf (H.houseCondition h)) (T.valuesOf (H.housePrice h))
+
+salesFrom :: [Float] -> [Float] -> [Float] -> [Float] -> [Float] -> [Sale]
+salesFrom qs ls ages cs ps = case (qs, ls, ages, cs, ps) of
+  (q : qr, l : lr, a : ar, c : cr, p : pr) -> Sale q l a c p : salesFrom qr lr ar cr pr
+  _ -> []
+
+qualityOf :: Sale -> Float
+qualityOf s = case s of
+  Sale q l a c p -> q
+
+livingOf :: Sale -> Float
+livingOf s = case s of
+  Sale q l a c p -> l
+
+ageOf :: Sale -> Float
+ageOf s = case s of
+  Sale q l a c p -> a
+
+conditionOf :: Sale -> Float
+conditionOf s = case s of
+  Sale q l a c p -> c
+
+priceOf :: Sale -> Float
+priceOf s = case s of
+  Sale q l a c p -> p
+
+-- THE SUBJECT, found by its attributes rather than by a row number.
+subjectOf :: [Sale] -> Maybe Sale
+subjectOf sales = L.find (\s -> qualityOf s == 6.0 && livingOf s == 1478.0 && ageOf s == 52.0 && conditionOf s == 3.0 && priceOf s == 156500.0) sales
+
+-- What it is asked at: 10% over what it sold for, to the dollar.
+askingOf :: Sale -> Float
+askingOf s = F.round (priceOf s * 1.1)
+
+-- ── the rows each fit is asked about ────────────────────────────────────────────────────────────────────────
+
+-- [quality, living, age, 1] per sale: what a buyer can see.
+seen :: [Sale] -> T.Tensor
+seen sales = T.tensorOf [L.length sales, 4] (L.concatMap (\s -> [qualityOf s, livingOf s, ageOf s, 1.0]) sales)
+
+-- [quality, living, age, condition, 1] per sale: and what the inspector rated.
+inspected :: [Sale] -> T.Tensor
+inspected sales = T.tensorOf [L.length sales, 5] (L.concatMap (\s -> [qualityOf s, livingOf s, ageOf s, conditionOf s, 1.0]) sales)
+
+prices :: [Sale] -> T.Tensor
+prices sales = T.tensorOf [L.length sales] (L.map priceOf sales)
+
+-- The sales in a house's own age band: under thirty years, or thirty and over (Condition.hb says why).
+bandOf :: Sale -> [Sale] -> [Sale]
+bandOf subject sales = L.filter (\s -> (ageOf s < 30.0) == (ageOf subject < 30.0)) sales
+
+-- ── the appraisal: every number the agents are told, from the fits ───────────────────────────────────────
+
+-- The seed the synthesised loan is made from, and the hazard's DECLARED coefficients (not fitted: there are no defaults
+-- in the corpus to fit them to).
+loanSeed :: Float
+loanSeed = 42.0
+
+declaredHazard :: T.Tensor
+declaredHazard = T.tensorOf [3] [4.0, 20.0, 0.0 - 6.0]
+
+-- Fair value and spread; the asking price in spreads over it; what a condition point is worth in the house's band and
+-- the repair exposure; the synthesised loan-to-value and rate, the chance of default and the loss if it happens.
+data Appraisal = Appraisal Float Float Float Float Float Float Float Float Float
+
+appraised :: [Sale] -> Sale -> Appraisal
+appraised sales subject =
+  let asking = askingOf subject in
+  let fit = V.fairValueCoefficients (seen sales) (prices sales) in
+  let spread = firstValue (V.spreadOf (seen sales) (prices sales)) in
+  let fair = firstValue (V.fairValueOf fit (seen [subject])) in
+  let band = bandOf subject sales in
+  let perPoint = valueAt 3 (C.conditionModel (inspected band) (prices band)) in
+  let ltv = K.loanToValueOf asking loanSeed in
+  let rate = K.rateOf asking loanSeed in
+  let chance = K.defaultChance (firstValue (K.defaultHazard (T.tensorOf [1, 3] [ltv, rate, 1.0]) declaredHazard)) in
+  Appraisal fair spread (V.excessInSpreads asking fair spread) perPoint (C.repairExposure (conditionOf subject) perPoint) ltv rate chance (K.lossGivenDefault asking ltv)
+
+fairOf :: Appraisal -> Float
+fairOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> fair
+
+spreadOfAppraisal :: Appraisal -> Float
+spreadOfAppraisal a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> spread
+
+excessOf :: Appraisal -> Float
+excessOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> excess
+
+perPointOf :: Appraisal -> Float
+perPointOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> perPoint
+
+exposureOf :: Appraisal -> Float
+exposureOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> exposure
+
+ltvOf :: Appraisal -> Float
+ltvOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> ltv
+
+rateOfAppraisal :: Appraisal -> Float
+rateOfAppraisal a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> rate
+
+chanceOf :: Appraisal -> Float
+chanceOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> chance
+
+lossOf :: Appraisal -> Float
+lossOf a = case a of
+  Appraisal fair spread excess perPoint exposure ltv rate chance loss -> loss
+
+firstValue :: T.Tensor -> Float
+firstValue t = valueAt 0 t
+
+valueAt :: Int -> T.Tensor -> Float
+valueAt i t = case L.drop i (T.valuesOf t) of
+  v : rest -> v
+  [] -> 0.0
+
+-- ── the agents ──────────────────────────────────────────────────────────────────────────────────────────────
+
+-- An agent judging the purchase: its engine, what the panel calls it, the one of it this sample runs, and the beliefs
+-- an appraisal gives it -- its own number scaled to a whole one, with its tolerance and its ceiling.
+trait Assessor a where
+  mindOf :: a -> E.Module
+  panelName :: a -> String
+  selfOf :: a -> String
+  beliefsOf :: a -> Appraisal -> [Kb.Fact]
+
+data ValuationAgent = ValuationAgent
+data ConditionAgent = ConditionAgent
+data CreditAgent = CreditAgent
+
+-- The valuation agent believes the excess in hundredths of a spread: buy up to 1.00, negotiate up to 3.00.
+instance Assessor ValuationAgent where
+  mindOf a = Valuer.shinModule
+  panelName a = "valuation"
+  selfOf a = "v"
+  beliefsOf a appraisal = judging "v" "Excess" (F.floatToInt (F.round (excessOf appraisal * 100.0))) 100 300
+
+-- The condition agent believes the repair exposure in thousands of dollars: buy up to 10, negotiate up to 40.
+instance Assessor ConditionAgent where
+  mindOf a = Inspector.shinModule
+  panelName a = "condition"
+  selfOf a = "c"
+  beliefsOf a appraisal = judging "c" "Exposure" (F.floatToInt (F.round (F.fdiv (exposureOf appraisal) 1000.0))) 10 40
+
+-- The credit agent believes the default chance in basis points: buy up to 1 000, negotiate up to 2 000.
+instance Assessor CreditAgent where
+  mindOf a = Underwriter.shinModule
+  panelName a = "credit"
+  selfOf a = "k"
+  beliefsOf a appraisal = judging "k" "Chance" (F.floatToInt (F.round (chanceOf appraisal * 10000.0))) 1000 2000
+
+-- An agent's rows: it desires a decision, and believes its number, its tolerance and its ceiling.
+judging :: String -> String -> Int -> Int -> Int -> [Kb.Fact]
+judging who measure value tolerance ceiling =
+  [ about "Desire" who [Tm.text "Decided"], about measure who [Tm.int value]
+  , about "Tolerance" who [Tm.int tolerance], about "Ceiling" who [Tm.int ceiling] ]
+
+-- One row about an agent: the predicate as the engine names it, the agent, and the values in order.
+about :: String -> String -> [Tm.Term] -> Kb.Fact
+about predicate who values = Kb.Fact predicate (L.map (\p -> (strcat "a" (showInt (fst' p)), snd' p)) (L.zip (L.rangeFromTo 1 (L.length values + 1)) (Tm.text who : values)))
+
+-- The agent's engine told some rows.
+engineOf :: Assessor a => a -> [Kb.Fact] -> E.Engine
+engineOf agent rows = told (mindOf agent) rows
+
+-- What an agent intends, told an appraisal (its plans, sorted).
+intendsOf :: Assessor a => a -> Appraisal -> [String]
+intendsOf agent appraisal = answered (engineOf agent (beliefsOf agent appraisal)) "intentions" [selfOf agent] "plan"
+
+-- ── the panel: a veto, not a vote ───────────────────────────────────────────────────────────────────────────
+
+-- What each agent intends, recorded for the panel as it was intended: `says(agent, purchase, plan)`.
+said :: String -> String -> [String] -> [Kb.Fact]
+said agent purchase plans = L.map (\plan -> row "Says" [agent, purchase, plan]) plans
+
+-- The panel's ruling on a purchase, from what the agents said: the one verdict its rules derive, or none.
+ruling :: String -> [Kb.Fact] -> [String]
+ruling purchase says = answered (told Panel.shinModule says) "rulings" [purchase] "how"
+
+fst' :: (a, b) -> a
+fst' p = case p of
+  (a, b) -> a
+
+snd' :: (a, b) -> b
+snd' p = case p of
+  (a, b) -> b

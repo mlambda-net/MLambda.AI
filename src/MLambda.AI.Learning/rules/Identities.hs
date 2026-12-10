@@ -4,10 +4,10 @@
 -- in scope; neither consults a law. So this declares the sort the corpus quantifies over and one
 -- predicate to hang a name on, and every claim in `Identities.hp` carries its own certificate.
 --
--- NO ENGINE COMES FROM THIS, AND NONE IS WANTED. This project imports the Proof targets and not the
--- Shin ones, so the theory is parsed for its proofs and never lowered -- which is why `Double` is
--- fine here and needed a `HilbertShinFile Remove` in MLambda.AI.Logic.
-theory Identities (Double)
+-- NO ENGINE COMES FROM THIS, AND NONE IS WANTED: the package embeds it for the prover and generates
+-- nothing from it. OVER Integer, so the prover reads + − · ≤ and whole numbers as Integer's and decides
+-- them exactly (Identities.hp says why the fractions are cleared).
+theory Identities (Integer)
 {
-  def valued(q: Double)
+  def valued(q: Integer)
 }

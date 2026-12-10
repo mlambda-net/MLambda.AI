@@ -1,0 +1,71 @@
+# MLambda.AI.Airline -- an airline assistant that cannot do what Air Canada's chatbot did (Moffatt v. Air Canada, 2024
+# BCCRT 149): a language model drafts and phrases, a written rulebook decides, and every reply names the policy it rests
+# on. rules/Policy.hs is the book (deontic and temporal: what each party ought to do, and when), agents/Assistant.ha
+# decides the kind of reply, plans/Reply.hk the order a reply is made in, Templates/*.tav what the model is asked, and
+# rules/Reading.hs how a message is read when there is no model. The model is DeepSeek, its key read from LLM-API (or
+# LLM_API).
+#   aleph build --project <this folder> -o <program>; LLM_API=<key> <program>
+[package]
+name    = "mlambda-ai-airline"
+version = "0.1.0"
+namespace = "MLambda.AI.Airline"
+
+[dependencies]
+mlambda-shin-runtime         = "*"
+mlambda-grammar-hilbert      = "*"
+mlambda-grammar-tav          = "*"
+mlambda-math-proof           = "*"
+mlambda-math-theories        = "*"
+mlambda-math-theories-kernel = "*"
+mlambda-ai-logic             = { path = "../MLambda.AI.Logic" }
+
+# The assistant, lowered to its engine: MLambda.AI.Airline.Agents.AssistantEngine.
+[generate.assistant]
+generator = "mlambda-hilbert-compiler"
+input     = "agents/Assistant.ha"
+namespace = "MLambda.AI.Airline.Agents"
+
+# The policy book's engine: MLambda.AI.Airline.Theories.PolicyEngine.
+[generate.policy]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Policy.hs"
+namespace = "MLambda.AI.Airline.Theories"
+
+# How a message is read without a model: MLambda.AI.Airline.Theories.ReadingEngine.
+[generate.reading]
+generator = "mlambda-hilbert-compiler"
+input     = "rules/Reading.hs"
+namespace = "MLambda.AI.Airline.Theories"
+
+# What the model is asked, each template its module MLambda.AI.Airline.Templates.<Name>Template.
+[generate.templates]
+generator = "mlambda-tav-compiler"
+templates = "Templates"
+namespace = "MLambda.AI.Airline"
+
+# THE TEXTS THE PROVER READS AS IT RUNS (rules/*.hp and *.hs), carried as MLambda.AI.Airline.Texts.texts.
+[generate.texts]
+generator = "mlambda-hilbert-embed"
+input     = "rules"
+module    = "MLambda.AI.Airline.Texts"
+binding   = "texts"
+
+# THE PLANS, read by Steps as the program runs: MLambda.AI.Airline.Plans.planTexts.
+[generate.plans]
+generator = "mlambda-hilbert-embed"
+input     = "plans"
+module    = "MLambda.AI.Airline.Plans"
+binding   = "planTexts"
+
+# THE POLICIES' WORDING AND THE BOOKINGS ARE DATA, NOT CODE, carried inside the package as
+# MLambda.AI.Airline.Shelf.shelf: the program reads no file at run time, wherever it is started from.
+[generate.data]
+generator = "mlambda-hilbert-embed"
+input     = "data"
+module    = "MLambda.AI.Airline.Shelf"
+binding   = "shelf"
+
+[generators]
+mlambda-hilbert-compiler = "*"
+mlambda-hilbert-embed    = "*"
+mlambda-tav-compiler     = "*"

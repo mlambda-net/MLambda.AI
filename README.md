@@ -1,48 +1,53 @@
 # MLambda.AI
 
-Samples of AI written in the Hilbert language family — agents, machine learning, reinforcement
-learning, theorem proving — with documentation explaining how each one works.
+Samples of AI written in the Hilbert language family: agents, machine learning, reinforcement learning, minds and
+theorem proving. Documentation explains how each one works.
 
-Every sample is real Hilbert source that the build compiles and checks, with a test asserting what
-it does. Nothing here is pseudocode, and a proof that stops checking stops the build.
+Every sample is real Hilbert source. The native Hilbert compiler lowers it, and an Aleph host runs it. Its Dream scenes
+assert what it does. Nothing here is pseudocode. The theorems of every `.hp` are proved by the kernel as the sample
+runs, and a scene fails when one is not.
 
-## Before you build: you need MLambda.Genesis
+## How a sample is made
 
-The Hilbert compilers are not on NuGet yet, so this repository reaches them by relative path.
-**Check out MLambda.Genesis beside this repository:**
+Each sample is a native Aleph package under `src/`, and its scenes are a package under `test/`. A sample splits four
+ways:
 
-```
-D:\Workspace\
-  MLambda.Genesis\    <- the compilers live here
-  MLambda.AI\         <- you are here
-```
+| Part | What it is |
+|---|---|
+| Hilbert | `formulas/*.hb` (maths, over Hilbert.Tensor), `rules/*.hs` (every inference, as Shin laws), `rules/*.hp` (proofs), `agents/*.ha` (BDI agents), `plans/*.hk` (plans) |
+| Aleph | the host: it asserts what it reads into an engine, asks the engine, and prints the answers (traits and instances) |
+| Dream | `test/<Sample>.Scenes/Scenes/*.dm`, every test |
+| Tav | the prompts a language model is asked (Airline only) |
 
-```bash
-git clone --recurse-submodules https://github.com/mlambda-net/MLambda.Genesis.git
-```
-
-If it lives somewhere else, pass the path: `dotnet build -p:GenesisRoot=/path/to/MLambda.Genesis`.
-
-`Directory.Build.props` is the only file that knows about any of this. When Hilbert ships as a NuGet
-package, that file and one `ItemGroup` per project are the whole migration.
+The Hilbert sources are compiled before every build by the generators named in the package's toml:
+`mlambda-hilbert-compiler`, `mlambda-hilbert-embed` (data, plans, and the texts the prover reads) and
+`mlambda-tav-compiler`.
 
 ## Build and run
 
+You need the Aleph SDK and a MLambda.Genesis checkout (the workspace's `family`), whose packages the samples depend on.
+
 ```bash
-dotnet build MLambda.AI.slnx
-dotnet test MLambda.AI.slnx
-dotnet run --project src/MLambda.AI.Logic     # list the logic samples
-dotnet run --project src/MLambda.AI.Agent     # list the agents
-dotnet run --project src/MLambda.AI.ML        # list the models
-dotnet run --project src/MLambda.AI.Learning  # list the learners
-dotnet run --project src/MLambda.AI.Minds     # time, duty, knowledge, belief
-dotnet run --project src/MLambda.AI.Maths     # the laws that do the mathematics
-dotnet run --project src/MLambda.AI.Actuarial # one house, three agents, one verdict
-dotnet run --project src/MLambda.AI.Airline   # a chat that cannot promise what policy does not grant
+aleph test --project src/MLambda.AI.Logic                 # a sample's own build
+aleph test --project test/MLambda.AI.Logic.Scenes         # its scenes
+aleph run  --project src/MLambda.AI.Logic -- animals      # animals|families|chains|worlds|counting|sorts
+aleph run  --project src/MLambda.AI.Agent -- thermostat   # thermostat|collector|cleaner|agency
+aleph run  --project src/MLambda.AI.Minds -- duty         # traffic|duty|knowledge|mind|deadlines
 ```
 
-`HilbertProofStrict` is on, so a theorem that stops checking fails the build and `sorry` is not
-available.
+The samples that compute over tensors run on the machine's GPU through Fusion (Hilbert.Host). On Linux they are linked
+against the system's glibc (`[platform.linux] link = "dynamic"`) so that Fusion can open the vendor's driver. `aleph run`
+cannot do that, so build them, then run the program:
+
+```bash
+aleph build --project src/MLambda.AI.ML -o ml && ./ml line                    # line|perceptron|classifier|nearest
+aleph build --project src/MLambda.AI.Learning -o learning && ./learning cliff # bandit|cliff|identities
+aleph build --project src/MLambda.AI.Maths -o maths && ./maths linear         # algebra|calculus|solve|linear|proof
+aleph build --project src/MLambda.AI.Actuarial -o actuarial && ./actuarial
+```
+
+The same goes for their GPU scenes (`test/*.Scenes.Gpu`): `aleph build --test --project … -o <program>`, then run it.
+A CPU runner has no device, so CI skips them (`[ci] skip` in `MLambda.AI.toml`).
 
 What a logic sample prints:
 
@@ -50,51 +55,60 @@ What a logic sample prints:
 What is fluffy?      cat animal
   'animal' is in that list and nobody put it there.
 
-And what the build checked before this program was allowed to run:
+And the theorems (Animals) -- proved by the kernel as this runs:
   Proved   what_is_known_is_so
-           ∀ x k, known(x, k) ⇒ is_a(x, k)
   ...
 ```
 
-## The projects
+## The samples
 
-| Project | Subject | Dialects |
+| Sample | Subject | Hilbert |
 |---|---|---|
 | [`MLambda.AI.Logic`](src/MLambda.AI.Logic/) | theorem proving: arithmetic, modal and sortal logic | `.hs` `.hp` |
 | [`MLambda.AI.Agent`](src/MLambda.AI.Agent/) | BDI agents | `.ha` `.hs` `.hp` |
-| [`MLambda.AI.ML`](src/MLambda.AI.ML/) | machine learning | `.hb` |
-| [`MLambda.AI.Learning`](src/MLambda.AI.Learning/) | reinforcement learning | `.hb` `.hp` |
+| [`MLambda.AI.ML`](src/MLambda.AI.ML/) | machine learning, on the GPU | `.hb` |
+| [`MLambda.AI.Learning`](src/MLambda.AI.Learning/) | reinforcement learning, on the GPU | `.hb` `.hs` `.hp` |
 | [`MLambda.AI.Minds`](src/MLambda.AI.Minds/) | modal logic: time, duty, knowledge, belief, mental states | `.hs` `.hp` |
 | [`MLambda.AI.Maths`](src/MLambda.AI.Maths/) | mathematics: algebra, calculus, linear algebra, proof | `.hb` `.hs` `.hp` |
-| [`MLambda.AI.Actuarial`](src/MLambda.AI.Actuarial/) | house-purchase risk, from `houses.csv` | all four |
-| [`MLambda.AI.Airline`](src/MLambda.AI.Airline/) | an LLM assistant held to policies as deontic norms (Moffatt v. Air Canada) | `.hs` `.hp` `.ha` `.hk` + TAV |
+| [`MLambda.AI.Actuarial`](src/MLambda.AI.Actuarial/) | house-purchase risk, from `houses.csv` | `.hb` `.ha` `.hs` `.hp` |
+| [`MLambda.AI.Airline`](src/MLambda.AI.Airline/) | an LLM assistant held to policies as deontic norms (Moffatt v. Air Canada) | `.hs` `.hp` `.ha` `.hk` + Tav |
 
-All six exist: `MLambda.AI.Logic` (six samples), `MLambda.AI.Agent` (three agents and the theory
-beneath them), `MLambda.AI.ML` (four models), `MLambda.AI.Learning` (a bandit, two cliff learners and the
-algebra they rely on), `MLambda.AI.Minds` (time, duty, knowledge and belief, in five samples), and the
-capstone, `MLambda.AI.Actuarial` — three agents, one real house, one
-verdict. Read [docs/actuarial](docs/actuarial/) last.
+`MLambda.AI.Actuarial` is the capstone: three agents, one real house, one verdict. Read
+[docs/actuarial](docs/actuarial/) last.
 
-`MLambda.AI.Airline` is the first sample that talks to a language model. In Moffatt v. Air Canada
-(2024 BCCRT 149) a chatbot promised a bereavement refund the written policy did not allow, and the
-airline was held to it. Here DeepSeek reads the message and phrases the reply, and nothing it says
-commits anyone:
+`MLambda.AI.Airline` is the sample that talks to a language model. In Moffatt v. Air Canada (2024 BCCRT 149) a
+chatbot promised a bereavement refund that the written policy did not allow, and the airline was held to it. Here
+DeepSeek reads the message and phrases the reply, and nothing it says commits anyone:
 
-- `Policy.hs` is the policy expert. Every policy is a norm of deontic logic — `O(airline) refund` under
-  REF-1, `F(airline) bereavement_fare` under BRV-2 — read over ideal situations, and CHAT-1 forbids the
-  assistant to promise what the airline is not obliged to give. It is temporal too: a question is a
-  trace of moments ("fly on RFD512, then ask for a refund"), flown is a fluent that persists, and the
-  expert derives what a step ends (`O refund U fly`) and what is never owed again (`G ¬O refund`).
-  `Policy.hp` proves axiom D, that flying leaves a trip flown, and the norms the Moffatt case turns on.
-- `Assistant.ha` chooses between answering, asking for a booking and declining.
-- `Reply.hk` fixes the order: review the draft, phrase the norms, fall back to plain wording, print.
-- The prompts are TAV templates; every reply prints the norms it rests on.
+- `rules/Policy.hs` is the policy expert. Every policy is a norm of deontic logic, read over ideal situations:
+  `O(airline) refund` under REF-1, `F(airline) bereavement_fare` under BRV-2. CHAT-1 forbids the assistant to promise
+  what the airline is not obliged to give.
+- The expert is temporal too. A question is a trace of moments ("fly on RFD512, then ask for a refund"), and flown is a
+  fluent that persists. The expert derives what a step ends (`O refund U fly`) and what is never owed again
+  (`G ¬O refund`).
+- `rules/Policy.hp` proves axiom D, that flying leaves a trip flown, and the norms the Moffatt case turns on.
+- `rules/Reading.hs` decides how the model's answer is read: a closed vocabulary, and a promise kept exactly as
+  written. It also decides how a message is read when there is no model.
+- `agents/Assistant.ha` chooses between answering, asking for a booking and declining.
+- `plans/Reply.hk` fixes the order: review the draft, phrase the norms, fall back to plain wording, print. `Steps.ai`
+  runs it.
+- The prompts are Tav templates (`Templates/`), and every reply prints the norms it rests on.
 
-The case study [docs/airline](docs/airline/) explains the rules, adds the temporal logic step by step,
-and goes through a recorded session of someone trying to trick the bot into a refund.
+The case study [docs/airline](docs/airline/) explains the rules and adds the temporal logic step by step. It then goes
+through a recorded session in which someone tries to trick the bot into a refund.
 
-It needs a DeepSeek key in the environment variable `LLM-API` (or `LLM_API`); the endpoint is a
-constant in `DeepSeek.cs`. Its tests use a fake model, including one taken over by a prompt injection.
+The sample needs a DeepSeek key in the environment variable `LLM-API` (or `LLM_API`). The endpoint is a constant in
+`Llm.ai`. The model is a trait (`Llm`), so its scenes use a fake one, including a model taken over by a prompt
+injection, and replay the recorded session.
+
+## The C# that was
+
+The samples were C# projects over the Hilbert MSBuild targets. That code, its xunit tests and the .NET build files are
+kept in [`old/`](old/) for reference. The scenes under `test/` replace the tests, with three changes:
+
+- Learning's identities are stated over integers, not rationals.
+- Sarsa's path length is not asserted; that it reaches the goal by the far row is.
+- The C# linarith tests over Double are dropped.
 
 ## Where to start
 

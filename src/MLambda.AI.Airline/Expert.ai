@@ -1,0 +1,252 @@
+-- Expert -- the host's side of the policy expert: asks Policy.hs what each party ought to do, moment, and whether a
+-- promise violates it.
+--
+-- NO RULE LIVES HERE. Which policy applies, whether it obliges or forbids, how flying changes that, what the assistant
+-- may promise, what lapsed and what a broken promise breaks are all laws of Policy.hs. This seeds one TRACE -- `now`,
+-- then a moment after each step the customer says they will take before asking -- asserts the booking record at its
+-- first moment and the request at every moment, runs the engine the build generated from the theory, and turns its
+-- answers into norms with their wording.
+--
+-- A FRESH ENGINE PER QUESTION. A promise checked against one trace must not linger into the next, so each question
+-- asserts its facts into a new engine: a handful of facts and a few dozen rules.
+import Prelude
+import Data.Maybe
+import qualified Data.List as L
+import qualified Data.Map as M
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.AI.Airline.Theories.PolicyEngine as Book
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Airline.Records
+import MLambda.AI.Airline.Answers
+
+-- ── what the book concludes ─────────────────────────────────────────────────────────────────────────────────
+
+-- A norm Policy.hs derived: its modality ("O" or "F"), the party, the act, the policy it comes from, and moment it
+-- holds ("now", "after you fly", "until you fly").
+data Norm = Norm String String String PolicyText String
+
+modalityOf :: Norm -> String
+modalityOf n = case n of
+  Norm m _ _ _ _ -> m
+
+partyOf :: Norm -> String
+partyOf n = case n of
+  Norm _ p _ _ _ -> p
+
+actOf :: Norm -> String
+actOf n = case n of
+  Norm _ _ a _ _ -> a
+
+normPolicyOf :: Norm -> PolicyText
+normPolicyOf n = case n of
+  Norm _ _ _ p _ -> p
+
+whenOf :: Norm -> String
+whenOf n = case n of
+  Norm _ _ _ _ w -> w
+
+-- `F(airline) bereavement_fare` -- the norm as deontic logic writes it.
+written :: Norm -> String
+written n = S.concatStr [modalityOf n, "(", partyOf n, ") ", actOf n]
+
+-- The same norm: the same written norm under the same policy.
+sameNorm :: Norm -> Norm -> Bool
+sameNorm a b = strEq (written a) (written b) && strEq (policyIdOf (normPolicyOf a)) (policyIdOf (normPolicyOf b))
+
+-- An obligation that held before one of the customer's own steps, and the step that ended it.
+data Lapse = Lapse Norm String
+
+owedOf :: Lapse -> Norm
+owedOf l = case l of
+  Lapse n _ -> n
+
+eventOf :: Lapse -> String
+eventOf l = case l of
+  Lapse _ e -> e
+
+-- What the book concluded about one request, asked at the end of the customer's plan: the situation's name, the
+-- booking, the request, whether there was a bereavement, the plan, what the airline is obliged and forbidden to do
+-- then, what lapsed on the way, and whether the request is never owed again.
+data Decision = Decision String Booking String Bool [String] [Norm] [Norm] [Lapse] Bool
+
+situationOf :: Decision -> String
+situationOf d = case d of
+  Decision s _ _ _ _ _ _ _ _ -> s
+
+bookingOf :: Decision -> Booking
+bookingOf d = case d of
+  Decision _ b _ _ _ _ _ _ _ -> b
+
+requestOf :: Decision -> String
+requestOf d = case d of
+  Decision _ _ r _ _ _ _ _ _ -> r
+
+bereavedOf :: Decision -> Bool
+bereavedOf d = case d of
+  Decision _ _ _ b _ _ _ _ _ -> b
+
+beforeOf :: Decision -> [String]
+beforeOf d = case d of
+  Decision _ _ _ _ b _ _ _ _ -> b
+
+obligedOf :: Decision -> [Norm]
+obligedOf d = case d of
+  Decision _ _ _ _ _ o _ _ _ -> o
+
+forbiddenOf :: Decision -> [Norm]
+forbiddenOf d = case d of
+  Decision _ _ _ _ _ _ f _ _ -> f
+
+lapsesOf :: Decision -> [Lapse]
+lapsesOf d = case d of
+  Decision _ _ _ _ _ _ _ l _ -> l
+
+neverAgainOf :: Decision -> Bool
+neverAgainOf d = case d of
+  Decision _ _ _ _ _ _ _ _ n -> n
+
+-- No norm spoke: the reply promises nothing and sends the request to a person.
+uncovered :: Decision -> Bool
+uncovered d = L.null (obligedOf d) && L.null (forbiddenOf d)
+
+-- The customer described steps they will take before asking.
+planned :: Decision -> Bool
+planned d = not (L.null (beforeOf d))
+
+-- The moment the customer would ask: after every step of the plan.
+askedAt :: Decision -> String
+askedAt d = momentOf (situationOf d) (L.length (beforeOf d))
+
+-- "now", or "after you fly".
+askedWhen :: Decision -> String
+askedWhen d = whenAfter (beforeOf d)
+
+-- ── the expert, as a role ───────────────────────────────────────────────────────────────────────────────────
+
+-- WHAT ANSWERS FOR THE POLICY BOOK.
+trait Rulebook r where
+  -- The norms for one request on one booking, asked after the steps given: (situation, booking, request, bereavement,
+  -- steps).
+  decide :: r -> String -> Booking -> String -> Bool -> [String] -> Decision
+  -- The CHAT-1 norm a promise breaks at the moment the customer would ask, or Nothing moment it breaks none.
+  violatedBy :: r -> Decision -> String -> Maybe Norm
+  -- What a party is permitted to do at the asked moment: everything not forbidden.
+  permittedTo :: r -> Decision -> String -> [String]
+  -- What holds where a party does all it ought at the asked moment: O(party), read at an ideal.
+  ideallyFor :: r -> Decision -> String -> [String]
+  -- Acts the book both obliges and forbids a party at some moment of the trace: a defect in the book.
+  conflictsIn :: r -> String -> Booking -> String -> Bool -> [String] -> [String]
+
+-- The book with its wording.
+data PolicyExpert = PolicyExpert Wording
+
+expertWording :: PolicyExpert -> Wording
+expertWording e = case e of
+  PolicyExpert w -> w
+
+instance Rulebook PolicyExpert where
+  decide expert situation booking request bereavement before =
+    let engine = traceOf situation booking request bereavement before in
+    let asked = momentOf situation (L.length before) in
+    let wording = expertWording expert in
+    Decision situation booking request bereavement before
+      (ordered (normsFrom wording "O" "airline" (whenAfter before) (rowsAnswered engine "obligations" [asked, "airline"] ["what", "source"])))
+      (ordered (normsFrom wording "F" "airline" (whenAfter before) (rowsAnswered engine "prohibitions" [asked, "airline"] ["what", "source"])))
+      (L.nubBy (\a b -> sameNorm (owedOf a) (owedOf b) && strEq (eventOf a) (eventOf b)) (L.map (\r -> lapseFrom wording (fieldsOf r)) (rowsAnswered engine "lapsedNorms" [] ["what", "by", "source"])))
+      (L.elemBy strEq request (answered engine "never" [asked] "what"))
+
+  violatedBy expert decision promise =
+    let engine = told Book.shinModule (L.append (traceRows decision) [row "Promised" [askedAt decision, promise]]) in
+    case rowsAnswered engine "breaches" [askedAt decision] ["what", "source"] of
+      r : _ -> Just (breachFrom (expertWording expert) (askedWhen decision) (fieldsOf r))
+      [] -> Nothing
+
+  permittedTo expert decision party = answered (told Book.shinModule (traceRows decision)) "permissions" [askedAt decision, party] "what"
+
+  ideallyFor expert decision party =
+    let ideal = S.concatStr [askedAt decision, "/ideal-for-", party] in
+    answered (told Book.shinModule (L.append (traceRows decision) [row "IdealSeed" [party, askedAt decision, ideal]])) "ideally" [ideal] "what"
+
+  conflictsIn expert situation booking request bereavement before =
+    rowsAnswered (traceOf situation booking request bereavement before) "conflicts" [] ["at", "who", "what"]
+
+-- ── the trace ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- Every remedy the book has a word for.
+remedies :: [String]
+remedies = ["refund", "bereavement_fare", "travel_credit"]
+
+-- `w1@0`, `w1@1`: the situation's moments.
+momentOf :: String -> Int -> String
+momentOf situation index = S.concatStr [situation, "@", showInt index]
+
+whenAfter :: [String] -> String
+whenAfter steps = case steps of
+  [] -> "now"
+  _ -> strcat "after " (saidSteps steps)
+
+traceOf :: String -> Booking -> String -> Bool -> [String] -> E.Engine
+traceOf situation booking request bereavement before = told Book.shinModule (traceRowsOf situation booking request bereavement before)
+
+traceRows :: Decision -> [Kb.Fact]
+traceRows d = traceRowsOf (situationOf d) (bookingOf d) (requestOf d) (bereavedOf d) (beforeOf d)
+
+-- THE TRACE: one moment now, one after each step. The request is asked at every moment, so the book says what the
+-- answer would be at each; the booking record is what is so at the first.
+traceRowsOf :: String -> Booking -> String -> Bool -> [String] -> [Kb.Fact]
+traceRowsOf situation booking request bereavement before = L.concat
+  [ [row "Party" ["airline"], row "Party" ["assistant"]]
+  , L.map (\r -> row "Act" [r]) remedies
+  , L.concatMap (\i -> momentRows situation request i) (L.rangeFromTo 0 (L.length before + 1))
+  , L.map (\p -> row "Happens" [momentOf situation (fstOf p), sndOf p]) (numberedSteps before)
+  , L.map (\p -> row "Next" [momentOf situation (fstOf p), momentOf situation (fstOf p + 1)]) (numberedSteps before)
+  , recordRows (momentOf situation 0) booking bereavement ]
+
+momentRows :: String -> String -> Int -> [Kb.Fact]
+momentRows situation request i = [row "Moment" [momentOf situation i], row "Request" [momentOf situation i, request]]
+
+numberedSteps :: [String] -> [(Int, String)]
+numberedSteps steps = L.zip (L.rangeFromTo 0 (L.length steps)) steps
+
+-- What the record says at the first moment: the fare, and each of the three conditions that holds.
+recordRows :: String -> Booking -> Bool -> [Kb.Fact]
+recordRows now booking bereavement = L.concat
+  [ [row "Fare" [now, fareOf booking]]
+  , whenTrue bereavement (row "Bereavement" [now])
+  , whenTrue (travelledOf booking) (row "Travelled" [now])
+  , whenTrue (cancelledOf booking) (row "CancelledByAirline" [now]) ]
+
+whenTrue :: Bool -> Kb.Fact -> [Kb.Fact]
+whenTrue holds fact = case holds of
+  True -> [fact]
+  False -> []
+
+-- ── answers as norms ────────────────────────────────────────────────────────────────────────────────────────
+
+-- "what source" rows as norms of one modality, for one party, at one time.
+normsFrom :: Wording -> String -> String -> String -> [String] -> [Norm]
+normsFrom wording modality party moment rows = L.map (\r -> normFrom wording modality party moment (fieldsOf r)) rows
+
+normFrom :: Wording -> String -> String -> String -> [String] -> Norm
+normFrom wording modality party moment fields = case fields of
+  what : source : _ -> Norm modality party what (wordingFor wording source) moment
+  _ -> Norm modality party "" (wordingFor wording "") moment
+
+-- A "what by source" row: the obligation that held until the step.
+lapseFrom :: Wording -> [String] -> Lapse
+lapseFrom wording fields = case fields of
+  what : by : source : _ -> Lapse (Norm "O" "airline" what (wordingFor wording source) (strcat "until " (say by))) by
+  _ -> Lapse (Norm "O" "airline" "" (wordingFor wording "") "") ""
+
+-- A "what source" row: the assistant's forbidden promise.
+breachFrom :: Wording -> String -> [String] -> Norm
+breachFrom wording moment fields = normFrom wording "F" "assistant" moment fields
+
+fieldsOf :: String -> [String]
+fieldsOf r = S.splitOnChar 32 r
+
+-- Each norm once, by its policy's id.
+ordered :: [Norm] -> [Norm]
+ordered norms = L.sortBy (\a b -> M.strCompare (policyIdOf (normPolicyOf a)) (policyIdOf (normPolicyOf b)) <= 0) (L.nubBy sameNorm norms)

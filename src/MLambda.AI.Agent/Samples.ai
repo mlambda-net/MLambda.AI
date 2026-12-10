@@ -1,0 +1,193 @@
+-- Samples -- the four Agent samples, each a type and its instance of Sample: one agent shown at several belief states
+-- side by side, so a reader watches deliberation change with belief, and the theory underneath them with what the
+-- kernel proves of it. NOTHING HERE DECIDES AND NOTHING HERE ACTS: each agent (agents/*.ha) lowered to a theory whose
+-- engine derives what it intends, what it has met and what it gave up; `plan Warm ↦ Room.Heat` names a label, and
+-- there is no Room.Heat anywhere. This file only tells an engine beliefs and prints what it answers.
+import Prelude
+import qualified Data.List as L
+import qualified Data.String as S
+import qualified MLambda.Shin.Runtime.Engine as E
+import qualified MLambda.Shin.Runtime.Kb as Kb
+import qualified MLambda.Shin.Runtime.Terms as T
+import qualified MLambda.AI.Agent.Agents.ThermostatEngine as Heating
+import qualified MLambda.AI.Agent.Agents.CollectorEngine as Gathering
+import qualified MLambda.AI.Agent.Agents.CleanerEngine as Housework
+import MLambda.AI.Logic.Asking
+import MLambda.AI.Logic.Proving
+import qualified MLambda.AI.Agent.Texts as Texts
+
+-- A sample: its name on the command line, its line in the list, and what it prints when run.
+trait Sample s where
+  sampleName :: s -> String
+  summary :: s -> String
+  shown :: s -> [String]
+
+data ThermostatSample = ThermostatSample
+data CollectorSample = CollectorSample
+data CleanerSample = CleanerSample
+data AgencySample = AgencySample
+
+-- The `.hp` and `.hs` texts this package carries, which the prover reads as a sample runs.
+shelf :: Shelf
+shelf = Shelf Texts.texts
+
+-- ── agents ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- An agent: the engine its `.ha` lowered to. Every agent answers the same doorways (intentions, met, abandoned,
+-- reasons, looking, credit), so what is asked of one is asked of all.
+trait Agent a where
+  mindOf :: a -> E.Module
+
+data Thermostat = Thermostat
+data Collector = Collector
+data Cleaner = Cleaner
+
+instance Agent Thermostat where
+  mindOf a = Heating.shinModule
+
+instance Agent Collector where
+  mindOf a = Gathering.shinModule
+
+instance Agent Cleaner where
+  mindOf a = Housework.shinModule
+
+-- An agent's engine told its rows: who each is, the goal it desires, what it starts minding, and what it believes.
+holding :: Agent a => a -> [Kb.Fact] -> E.Engine
+holding agent rows = told (mindOf agent) rows
+
+-- One of an agent's rows: the predicate as the engine names it, the agent it is about, and its values in order.
+about :: String -> String -> [T.Term] -> Kb.Fact
+about predicate who values = Kb.Fact predicate (L.map (\p -> (strcat "a" (showInt (fst' p)), snd' p)) (L.zip (L.rangeFromTo 1 (L.length values + 1)) (T.text who : values)))
+
+-- The rows every agent starts from: one of it, desiring a goal, minding a focus.
+wanting :: String -> String -> String -> [Kb.Fact]
+wanting who goal focus = [about "Desire" who [T.text goal], about "Attention" who [T.text focus]]
+
+-- What an agent intends (its plans), has met, has given up and why, is minding, and is credited for.
+intended :: E.Engine -> String -> [String]
+intended engine who = answered engine "intentions" [who] "plan"
+
+met :: E.Engine -> String -> [String]
+met engine who = answered engine "met" [who] "goal"
+
+abandoned :: E.Engine -> String -> [String]
+abandoned engine who = answered engine "abandoned" [who] "goal"
+
+reasons :: E.Engine -> String -> [String]
+reasons engine who = answered engine "reasons" [who] "reason"
+
+minding :: E.Engine -> String -> [String]
+minding engine who = answered engine "looking" [who] "focus"
+
+credited :: E.Engine -> String -> [String]
+credited engine who = rowsAnswered engine "credit" [who] ["plan", "sign"]
+
+-- ── as text ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- Values as a column shows them: listed, or a dash when there are none.
+dashed :: [String] -> String
+dashed values = case values of
+  [] -> "—"
+  _ -> S.join ", " values
+
+-- Values in a column of a width: the dash is one character wide, though it is three bytes long.
+column :: Int -> [String] -> String
+column width values = case values of
+  [] -> strcat "—" (spaces (width - 1))
+  _ -> padded width (S.join ", " values)
+
+-- Text right-aligned in a column.
+pushed :: Int -> String -> String
+pushed width text = case S.length text >= width of
+  True -> text
+  False -> pushed width (strcat " " text)
+
+-- ── Thermostat: one belief, one goal, two plans ─────────────────────────────────────────────────────────────
+
+-- One thermostat believing the room at some degrees.
+thermostatAt :: Int -> E.Engine
+thermostatAt degrees = holding Thermostat (L.append (wanting "t" "Comfortable" "Watching") [about "Temperature" "t" [T.int degrees]])
+
+thermostatLine :: Int -> String
+thermostatLine degrees =
+  let engine = thermostatAt degrees in
+  S.concatStr ["  ", pushed 7 (showInt degrees), "   ", column 10 (intended engine "t"), "   ", dashed (met engine "t")]
+
+instance Sample ThermostatSample where
+  sampleName s = "thermostat"
+  summary s = "one belief, one goal — the smallest agent there is"
+  shown s = L.concat
+    [ [ "One thermostat, four temperatures. Its goal never changes; what it intends does.", ""
+      , "  degrees   intends      goal met"
+      , "  ───────   ──────────   ────────" ]
+    , L.map thermostatLine [10, 18, 24, 30]
+    , [ "", "`commit open_minded` — its world will not hold still, so it reconsiders as"
+      , "beliefs change. An agent that blindly finished heating after somebody opened"
+      , "a window would be worse than a bimetallic strip." ] ]
+
+-- ── Collector: the whole cycle, and a commitment that finishes things ───────────────────────────────────────
+
+-- One collector believing it has gathered some.
+collectorAt :: Int -> E.Engine
+collectorAt count = holding Collector (L.append (wanting "c" "Enough" "Gathering") [about "Gathered" "c" [T.int count]])
+
+collectorLine :: Int -> String
+collectorLine count =
+  let engine = collectorAt count in
+  S.concatStr ["  ", pushed 8 (showInt count), "   ", column 10 (intended engine "c"), "   ", column 10 (met engine "c"), "   ", dashed (credited engine "c")]
+
+instance Sample CollectorSample where
+  sampleName s = "collector"
+  summary s = "the whole cycle, and a commitment that finishes things"
+  shown s = L.concat
+    [ [ "One collector, counting to five. Watch the intention survive every step"
+      , "short of the goal — that is `commit single_minded`.", ""
+      , "  gathered   intends      goal met     credit"
+      , "  ────────   ──────────   ──────────   ──────" ]
+    , L.map collectorLine [0, 3, 4, 5]
+    , [ "", "`reward` is the seam to reinforcement learning: the same feedback that marks"
+      , "a plan good here is the signal a learner maximises in MLambda.AI.Learning." ] ]
+
+-- ── Cleaner: a plan library, shifting attention, and an honest failure ──────────────────────────────────────
+
+-- Two cleaners in one engine: `open` has dirt in a kitchen it can reach, `shut` dirt in a cellar it cannot.
+cleaners :: E.Engine
+cleaners = holding Cleaner (L.concat
+  [ wanting "open" "Spotless" "Cleaning", [about "Dirt" "open" [T.text "kitchen"], about "Reachable" "open" [T.text "kitchen"]]
+  , wanting "shut" "Spotless" "Cleaning", [about "Dirt" "shut" [T.text "cellar"], about "Blocked" "shut" [T.text "cellar"]] ])
+
+cleanerLines :: String -> [String]
+cleanerLines who =
+  [ S.concatStr ["  cleaner '", who, "'"]
+  , strcat "    intends    " (dashed (intended cleaners who))
+  , strcat "    minding    " (dashed (minding cleaners who))
+  , strcat "    abandoned  " (dashed (abandoned cleaners who))
+  , strcat "    because    " (dashed (reasons cleaners who)), "" ]
+
+instance Sample CleanerSample where
+  sampleName s = "cleaner"
+  summary s = "a plan library, shifting attention, and an honest failure"
+  shown s = L.concat
+    [ [ "Two cleaners, same goal, same rules. One has dirt it can reach; the other"
+      , "has dirt behind a locked door.", "" ]
+    , cleanerLines "open"
+    , cleanerLines "shut"
+    , [ "The second one stopped, and said why: `impossible … because \"…\"` is required by"
+      , "the compiler, and the sentence is the engine's answer, not a log line." ] ]
+
+-- ── Agency: the theory underneath all three ─────────────────────────────────────────────────────────────────
+
+instance Sample AgencySample where
+  sampleName s = "agency"
+  summary s = "the theory underneath all three, and what is proved of it"
+  shown s = L.append
+    [ "The theory all three agents extend. Belief, desire and intention are"
+    , "MODALITIES: `B(i) p` is not a field lookup, it is `p holds at every world i"
+    , "takes to be possible`.", ""
+    , "Belief gets KD45 — it knows what it believes and what it does not."
+    , "Desire and intention get KD: consistency, and no more." ]
+    (verdicts shelf "Agency")
+
+fst' :: (a, b) -> a
+fst' p = case p of
+  (a, b) -> a
